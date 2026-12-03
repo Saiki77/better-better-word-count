@@ -138,7 +138,8 @@
   flex-direction: column;
   gap: var(--size-4-3);
 }
-.bbwc-side-item {
+/* A line only between two items: none above the first, none below the last. */
+.bbwc-side-item + .bbwc-side-item {
   border-top: 1px solid var(--background-modifier-border);
   padding-top: var(--size-4-2);
 }
@@ -146,10 +147,6 @@
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
   margin-bottom: var(--size-2-3);
-}
-.bbwc-side-item.is-numbers {
-  border-top: none;
-  padding-top: 0;
 }
 .bbwc-suggest-note {
   color: var(--text-muted);

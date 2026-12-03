@@ -417,6 +417,9 @@ try {
       numbers: (document.querySelector(".bbwc-side .bbwc-numbers") || { innerText: "" }).innerText.replace(/\n/g, " "),
     }));
     assert(r.controls === 0, `${r.controls} buttons or menus in the sidebar`);
+    const lines = await cdp.call(() => Array.from(document.querySelectorAll(".bbwc-side .bbwc-side-item")).map((el) => getComputedStyle(el).borderTopWidth));
+    assert(lines[0] === "0px", "a line above the first item: " + lines.join(", "));
+    assert(lines.slice(1).every((w) => w !== "0px"), "no line between items: " + lines.join(", "));
     assert(r.numbers, "no numbers");
     // Removing "today's numbers" in the settings leaves only the graphs.
     const after = await cdp.call(async (id) => {
