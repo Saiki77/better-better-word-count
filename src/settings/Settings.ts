@@ -95,7 +95,7 @@ export const DEFAULT_SETTINGS: BetterWordCountSettings = {
   pageWords: 300,
   statsPath: ".obsidian/vault-stats.json",
   rules: [],
-  sidebarCharts: ["calendar of words written\nlast 4 months", "words in the vault\nthis year"],
+  sidebarCharts: ["today's numbers", "calendar of words written\nlast 4 months", "words in the vault\nthis year"],
   importedFromBwc: false,
   backupDone: false,
   lastWriteMtime: 0,

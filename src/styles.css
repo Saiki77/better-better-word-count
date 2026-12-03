@@ -113,20 +113,23 @@
   flex-direction: column;
   gap: var(--size-4-3);
 }
-.bbwc-side-facts {
+.bbwc-numbers {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--size-4-2);
 }
-.bbwc-side-fact {
+.bbwc-number {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
-.bbwc-side-fact b {
+.bbwc-number b {
   font-size: var(--font-ui-large);
   font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.bbwc-side-fact span {
+.bbwc-number span {
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
 }
@@ -139,18 +142,14 @@
   border-top: 1px solid var(--background-modifier-border);
   padding-top: var(--size-4-2);
 }
-.bbwc-side-item-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--size-4-2);
+.bbwc-side-item-title {
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
+  margin-bottom: var(--size-2-3);
 }
-.bbwc-side-add {
-  display: flex;
-  gap: var(--size-4-2);
-  flex-wrap: wrap;
+.bbwc-side-item.is-numbers {
+  border-top: none;
+  padding-top: 0;
 }
 .bbwc-suggest-note {
   color: var(--text-muted);

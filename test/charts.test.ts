@@ -41,3 +41,11 @@ test("goal and lines that are not understood", () => {
   assert.deepEqual(s.bad, ["make it pretty"]);
   assert.equal(describe(s), "Words written per day, last 30 days, goal 1,500 words a day");
 });
+
+test("today's numbers", () => {
+  assert.equal(p("today's numbers").type, "numbers");
+  assert.equal(p("numbers").type, "numbers");
+  assert.equal(p("summary").type, "numbers");
+  assert.equal(describe(p("today's numbers")), "Today's numbers");
+  assert.equal(p("words written per day").type, "bars", "not numbers");
+});

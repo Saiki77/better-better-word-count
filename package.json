@@ -1,6 +1,6 @@
 {
   "name": "better-better-word-count",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Count words with your own rules in plain words, keep Better Word Count's stats history, and draw writing charts in notes and the sidebar.",
   "main": "main.js",
   "types": "src/api/api.d.ts",

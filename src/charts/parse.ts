@@ -3,7 +3,7 @@
 //   last 12 months
 // The first line names the chart; other lines give the range and a daily goal.
 
-export type ChartType = "calendar" | "total" | "bars";
+export type ChartType = "numbers" | "calendar" | "total" | "bars";
 
 export interface ChartSpec {
   type: ChartType | null;
@@ -19,12 +19,14 @@ export interface ChartSpec {
 export const DAY = 86400000;
 
 export const CHART_TITLES: Record<ChartType, string> = {
+  numbers: "Today's numbers",
   calendar: "Calendar of words written",
   total: "Words in the vault",
   bars: "Words written per day",
 };
 
 export const CHART_EXAMPLES: Record<ChartType, string> = {
+  numbers: "today's numbers",
   calendar: "calendar of words written\nlast 12 months",
   total: "words in the vault\nsince 2025",
   bars: "words written per day\nlast 30 days\ngoal 500",
@@ -48,7 +50,10 @@ export function parseChart(src: string, first: number, last: number): ChartSpec 
     const l = line.toLowerCase();
     let used = false;
     let m: RegExpExecArray | null;
-    if (/calendar|heatmap/.test(l)) {
+    if (/\bnumbers?\b|summary|today'?s? stats/.test(l)) {
+      spec.type = "numbers";
+      used = true;
+    } else if (/calendar|heatmap/.test(l)) {
       spec.type = "calendar";
       used = true;
     } else if (/vault|total/.test(l)) {
@@ -97,7 +102,7 @@ export function parseChart(src: string, first: number, last: number): ChartSpec 
     if (!used) spec.bad.push(line);
   }
   // "words written per day" also matched the calendar words "written": keep calendar if it was named.
-  if (lines.some((x) => /calendar|heatmap/i.test(x))) spec.type = "calendar";
+  if (spec.type !== "numbers" && lines.some((x) => /calendar|heatmap/i.test(x))) spec.type = "calendar";
   if (isNaN(spec.from)) {
     const d = new Date(last);
     if (spec.type === "bars") {
@@ -120,5 +125,6 @@ export function parseChart(src: string, first: number, last: number): ChartSpec 
 /** One line under a chart that says what it shows. */
 export function describe(spec: ChartSpec): string {
   if (!spec.type) return "";
+  if (spec.type === "numbers") return CHART_TITLES.numbers;
   return `${CHART_TITLES[spec.type]}, ${spec.range}${spec.goal ? `, goal ${spec.goal.toLocaleString("en-US")} words a day` : ""}`;
 }

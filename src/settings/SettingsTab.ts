@@ -154,6 +154,7 @@ export default class BetterWordCountSettingsTab extends PluginSettingTab {
     const head = table.createEl("tr");
     ["Chart", "First line", "Shows"].forEach((h) => head.createEl("th", { text: h }));
     const rows: [ChartType, string][] = [
+      ["numbers", "Words written today, words in the vault and words in the open note"],
       ["calendar", "One square per day, darker on days with more words"],
       ["total", "The words in your vault on each day"],
       ["bars", "The words you wrote on each day, with an optional goal"],
@@ -169,10 +170,11 @@ export default class BetterWordCountSettingsTab extends PluginSettingTab {
     const side = el.createDiv({ cls: "bbwc-card" });
     const sh = side.createDiv({ cls: "bbwc-card-head bbwc-card-head-row" });
     const st = sh.createDiv();
-    st.createDiv({ cls: "bbwc-card-title", text: "Sidebar charts" });
-    st.createDiv({ cls: "bbwc-card-desc", text: "The “Word stats” tab in the right sidebar shows today's numbers and these charts." });
+    st.createDiv({ cls: "bbwc-card-title", text: "Sidebar" });
+    st.createDiv({ cls: "bbwc-card-desc", text: "The “Word stats” tab in the right sidebar shows these items, in this order. Add, sort and remove them here." });
     new ButtonComponent(sh).setButtonText("Open the sidebar tab").onClick(() => this.plugin.openSidebar());
     const list = side.createDiv({ cls: "bbwc-chart-list" });
+    if (!s.sidebarCharts.length) list.createDiv({ cls: "bbwc-card-desc", text: "The sidebar is empty. Add an item below." });
     s.sidebarCharts.forEach((src, i) => {
       const item = list.createDiv({ cls: "bbwc-chart-item" });
       const left = item.createDiv({ cls: "bbwc-chart-edit" });
@@ -188,6 +190,16 @@ export default class BetterWordCountSettingsTab extends PluginSettingTab {
       area.inputEl.addClass("bbwc-mono");
       area.inputEl.setAttribute("aria-label", `Sidebar chart ${i + 1}`);
       const buttons = left.createDiv({ cls: "bbwc-actions" });
+      const up = new ButtonComponent(buttons).setIcon("arrow-up").setTooltip("Move up").onClick(async () => {
+        await this.plugin.moveSidebarChart(i, -1);
+        this.display();
+      });
+      if (i === 0) up.setDisabled(true);
+      const down = new ButtonComponent(buttons).setIcon("arrow-down").setTooltip("Move down").onClick(async () => {
+        await this.plugin.moveSidebarChart(i, 1);
+        this.display();
+      });
+      if (i === s.sidebarCharts.length - 1) down.setDisabled(true);
       new ButtonComponent(buttons).setIcon("trash").setTooltip("Remove from the sidebar").onClick(async () => {
         await this.plugin.removeSidebarChart(i);
         this.display();

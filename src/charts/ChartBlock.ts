@@ -1,6 +1,7 @@
 import { debounce, MarkdownRenderChild, setIcon, type Events } from "obsidian";
 import type BetterWordCount from "src/main";
 import { STATS_EVENT, todayKey } from "src/stats/StatsManager";
+import { NOTE_EVENT } from "src/constants";
 import { describe, parseChart, type ChartSpec } from "./parse";
 import { chartData, drawChart } from "./render";
 
@@ -23,6 +24,24 @@ export function renderWordStats(container: HTMLElement, src: string, plugin: Bet
     msg("Start with the chart you want: “calendar”, “words in the vault” or “words written per day”.");
     return null;
   }
+  if (spec.type === "numbers") {
+    const fmt = (n: number) => n.toLocaleString("en-US");
+    const row = container.createDiv({ cls: "bbwc-numbers" });
+    const items: [string, string][] = [
+      [fmt(stats.getDaily("words")), "words today"],
+      [fmt(stats.getTotal("words")), "in the vault"],
+      [fmt(plugin.noteWords), "in this note"],
+    ];
+    for (const [value, label] of items) {
+      const n = row.createDiv({ cls: "bbwc-number" });
+      n.createEl("b", { text: value });
+      n.createSpan({ text: label });
+    }
+    if (stats.readOnly) {
+      container.createEl("p", { cls: "bbwc-chart-msg", text: "Better Word Count is on, so this plugin only reads the stats. Turn Better Word Count off to let this plugin save them." });
+    }
+    return spec;
+  }
   const scroll = container.createDiv({ cls: "bbwc-chart-scroll" });
   const skipped = drawChart(scroll, spec, data, width);
   if (!caption && !spec.bad.length) return spec;
@@ -40,6 +59,7 @@ export class ChartBlock extends MarkdownRenderChild {
   private body: HTMLElement;
   private observer: ResizeObserver | null = null;
   private lastWidth = 0;
+  private isNumbers = false;
   private drawSoon = debounce(() => this.draw(), 800, true);
 
   constructor(containerEl: HTMLElement, src: string, plugin: BetterWordCount) {
@@ -56,6 +76,9 @@ export class ChartBlock extends MarkdownRenderChild {
     this.registerDomEvent(add, "click", () => this.plugin.addSidebarChart(this.src));
     this.body = this.containerEl.createDiv();
     this.registerEvent((this.plugin.app.workspace as unknown as Events).on(STATS_EVENT, () => this.drawSoon()));
+    this.registerEvent((this.plugin.app.workspace as unknown as Events).on(NOTE_EVENT, () => {
+      if (this.isNumbers) this.draw();
+    }));
     this.observer = new ResizeObserver(() => {
       const w = this.body.clientWidth;
       if (w && Math.abs(w - this.lastWidth) > 8) this.draw();
@@ -72,6 +95,6 @@ export class ChartBlock extends MarkdownRenderChild {
   private draw(): void {
     const w = this.body.clientWidth || 560;
     this.lastWidth = w;
-    renderWordStats(this.body, this.src, this.plugin, w);
+    this.isNumbers = renderWordStats(this.body, this.src, this.plugin, w)?.type === "numbers";
   }
 }

@@ -409,10 +409,28 @@ try {
     return r.join("; ");
   });
 
-  await check("sidebar shows today and the charts", async () => {
+  await check("sidebar shows today's numbers and the charts, with no buttons", async () => {
     await cdp.call((id) => app.plugins.plugins[id].openSidebar(), ID);
     await waitFor(() => cdp.call(() => document.querySelectorAll(".bbwc-side svg.bbwc-chart").length >= 2), { timeout: 8000, message: "sidebar charts" });
-    return cdp.call(() => document.querySelector(".bbwc-side-facts").innerText.replace(/\n/g, " "));
+    const r = await cdp.call(() => ({
+      controls: document.querySelectorAll(".bbwc-side button, .bbwc-side select").length,
+      numbers: (document.querySelector(".bbwc-side .bbwc-numbers") || { innerText: "" }).innerText.replace(/\n/g, " "),
+    }));
+    assert(r.controls === 0, `${r.controls} buttons or menus in the sidebar`);
+    assert(r.numbers, "no numbers");
+    // Removing "today's numbers" in the settings leaves only the graphs.
+    const after = await cdp.call(async (id) => {
+      const p = app.plugins.plugins[id];
+      const i = p.settings.sidebarCharts.findIndex((s) => /numbers/.test(s));
+      await p.removeSidebarChart(i);
+      const n = document.querySelectorAll(".bbwc-side .bbwc-numbers").length;
+      p.settings.sidebarCharts.unshift("today's numbers");
+      await p.saveSettings();
+      p.redrawSidebar();
+      return n;
+    }, ID);
+    assert(after === 0, "numbers still shown after removing them");
+    return r.numbers + "; removable";
   });
 
   await check("settings: rules editor and try box", async () => {

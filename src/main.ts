@@ -11,7 +11,8 @@ import { Counter } from "./rules/Counter";
 import { defaultRules } from "./rules/types";
 import { bwcIsOn, readBwcSettings, statsInPluginFolder } from "./stats/bwc";
 import { ChartBlock } from "./charts/ChartBlock";
-import { NOTE_EVENT, VIEW_TYPE_WORD_STATS, WordStatsView } from "./charts/WordStatsView";
+import { VIEW_TYPE_WORD_STATS, WordStatsView } from "./charts/WordStatsView";
+import { NOTE_EVENT } from "./constants";
 import { InsertChartModal } from "./charts/InsertChartModal";
 
 export default class BetterWordCount extends Plugin {
@@ -184,6 +185,16 @@ export default class BetterWordCount extends Plugin {
     this.redrawSidebar();
     await this.openSidebar();
     new Notice("Chart added to the word stats sidebar.");
+  }
+
+  /** Moves a sidebar chart up (-1) or down (+1). */
+  async moveSidebarChart(index: number, step: -1 | 1): Promise<void> {
+    const list = this.settings.sidebarCharts;
+    const j = index + step;
+    if (j < 0 || j >= list.length) return;
+    [list[index], list[j]] = [list[j], list[index]];
+    await this.saveSettings();
+    this.redrawSidebar();
   }
 
   async removeSidebarChart(index: number): Promise<void> {

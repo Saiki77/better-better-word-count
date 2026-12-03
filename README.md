@@ -13,7 +13,7 @@
 | **Choose what counts** | Rules in plain words: "code blocks: easy-tikz", "from `%%` to `%%`", "lines that contain TODO". No regex needed. |
 | **Keep your history** | Uses Better Word Count's stats file in place. Every day stays, and you can go back at any time. |
 | **Keep your settings** | Takes over your status bar layout, section counts and page size at the first start. |
-| **See your writing** | A calendar, the words in your vault, and the words per day, in any note and in the sidebar. |
+| **See your writing** | A calendar, the words in your vault, the words per day and today's numbers, in any note and in the sidebar. |
 | **Same counts everywhere** | The rules apply to the status bar, the section counts, Daily, Total, folder counts and the API. |
 
 ## Your data and settings stay
@@ -80,15 +80,16 @@ goal 500
 
 | Chart | First line | Default range |
 |---|---|---|
+| Today's numbers | `today's numbers` | words today, in the vault, in the open note |
 | Calendar | `calendar of words written` | last 12 months |
 | Words in the vault | `words in the vault` | all days |
 | Words per day | `words written per day` | last 30 days |
 
 Ranges: `last 30 days`, `last 3 months`, `last 2 years`, `this month`, `this year`, `since 2025-01-01`, `all`. A daily goal: `goal 500`. The charts use your theme's colors and show the days that Better Word Count recorded too.
 
-The **Word stats** tab in the right sidebar shows Daily, Total, the words of the open note and your sidebar charts. The first start adds the tab. The ribbon icon, the command "Open word stats in the sidebar" and a click on the status bar open it too. Each chart in a note has a button that adds it to the sidebar.
+The **Word stats** tab in the right sidebar shows the items you choose, for example only your graphs. It has no buttons: you add, sort and remove the items in the settings (tab "Charts"). New vaults start with today's numbers, a calendar and the words in the vault. The first start adds the tab. The ribbon icon, the command "Open word stats in the sidebar" and a click on the status bar open it too. Each chart in a note has a button that adds it to the sidebar.
 
-![Sidebar charts in the settings, with a live preview](docs/images/sidebar-charts-settings.png)
+![The sidebar items in the settings, with a live preview](docs/images/sidebar-charts-settings.png)
 
 ## Status bar and section counts
 
