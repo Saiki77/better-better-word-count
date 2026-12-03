@@ -30,6 +30,9 @@ export class TFile {
 export class MarkdownRenderChild {}
 export class ItemView {}
 export class SuggestModal {}
+export class Modal {}
+export class FuzzySuggestModal {}
+export class TFolder {}
 export class PluginSettingTab {}
 export class Setting {}
 export function setIcon() {}

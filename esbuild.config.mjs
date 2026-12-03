@@ -45,6 +45,8 @@ const options = {
   sourcemap: prod ? false : "inline",
   minify: prod,
   treeShaking: true,
+  // The What's new pictures go into main.js: a release has only three files, and the popup loads nothing.
+  loader: { ".webp": "dataurl" },
   plugins: [
     copyStyles,
   ],

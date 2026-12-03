@@ -1,7 +1,7 @@
 {
   "id": "better-better-word-count",
   "name": "Better Better Word Count",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "minAppVersion": "1.13.0",
   "description": "Count words with your own rules in plain words, keep Better Word Count's stats history, and draw writing charts in notes and the sidebar.",
   "author": "Saiki77",

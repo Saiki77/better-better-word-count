@@ -1,4 +1,4 @@
-import { App, ButtonComponent, Notice, PluginSettingTab, SettingPage, setIcon, TextAreaComponent, type Setting, type SettingDefinitionItem } from "obsidian";
+import { App, ButtonComponent, Notice, PluginSettingTab, SettingPage, setIcon, TextAreaComponent, TFolder, type Setting, type SettingDefinitionItem } from "obsidian";
 import type BetterWordCount from "src/main";
 import { StatusBarEditor } from "./StatusBarEditor";
 import { RulesEditor } from "./RulesEditor";
@@ -7,6 +7,8 @@ import { renderWordStats } from "src/charts/ChartBlock";
 import { safeStatsPath, statsInPluginFolder } from "src/stats/bwc";
 import { DATA_SAFETY_URL, ISSUES_URL, REPO_URL } from "src/constants";
 import type { BetterWordCountSettings } from "./Settings";
+import { FolderSuggestModal } from "./FolderSuggestModal";
+import { isLeftOut } from "src/utils/folders";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 
@@ -63,6 +65,45 @@ export default class BetterWordCountSettingsTab extends PluginSettingTab {
         desc: "Rules that leave parts of your notes out of every count: code blocks, comments, math, sections, lines or words.",
         displayValue: () => `${rulesOn()} of ${s.rules.length} rules on`,
         page: () => new RulesPage(this.plugin),
+      },
+      {
+        type: "page",
+        name: "Folders",
+        desc: "Folders whose notes do not count: not in today's words, the vault total, the notes count or the charts.",
+        displayValue: () => this.foldersValue(),
+        items: [
+          {
+            type: "list",
+            heading: "Folders that do not count",
+            emptyState: "No folders here: every note counts. Click + to add a folder.",
+            addItem: { name: "Add folder", action: () => this.addFolder() },
+            onDelete: (i) => {
+              void this.removeFolder(i);
+            },
+            items: s.excludedFolders.map((f) => ({
+              name: f,
+              id: f,
+              desc: this.folderDesc(f),
+              aliases: ["folders that do not count", "exclude folder", "ignore folder"],
+            })),
+          },
+          {
+            type: "group",
+            heading: "How it works",
+            items: [
+              {
+                name: "Right-click a folder",
+                desc: "In the file list, right-click a folder and choose “Do not count words in this folder”. Choose “Count words in this folder again” to undo it.",
+                aliases: ["folders that do not count", "exclude folder", "ignore folder", "skip folder", "file explorer", "context menu"],
+              },
+              {
+                name: "Your history stays",
+                desc: "Past days keep their numbers. Today's words and the vault total change at once. A note in these folders still shows its own words in the status bar.",
+                aliases: ["history", "past days"],
+              },
+            ],
+          },
+        ],
       },
       {
         type: "page",
@@ -133,6 +174,24 @@ export default class BetterWordCountSettingsTab extends PluginSettingTab {
           },
         ],
       },
+      {
+        type: "group",
+        heading: "Updates",
+        items: [
+          {
+            name: "Show what's new after updates",
+            desc: "After an update with new features, a short popup shows them once.",
+            aliases: ["what's new", "update", "release notes", "popup"],
+            control: { type: "toggle", key: "showWhatsNew", defaultValue: true },
+          },
+          {
+            name: "Show what's new",
+            desc: "Open the popup with the newest features now.",
+            aliases: ["what's new", "release notes"],
+            action: () => this.plugin.showWhatsNew(),
+          },
+        ],
+      },
     ];
   }
 
@@ -148,12 +207,40 @@ export default class BetterWordCountSettingsTab extends PluginSettingTab {
     } else if (key === "pageWords") {
       s.pageWords = Math.max(1, Math.round(Number(value))) || 300;
       this.plugin.refreshStatusBar();
+    } else if (key === "showWhatsNew") {
+      s.showWhatsNew = value === true;
     } else if (key === "collectStats") {
       s.collectStats = value === true;
     } else if (key === "statsPath") {
       s.statsPath = typeof value === "string" && value.trim() ? value.trim() : safeStatsPath(this.app);
     }
     await this.plugin.saveSettings();
+  }
+
+  private foldersValue(): string {
+    const n = this.plugin.settings.excludedFolders.length;
+    return n === 0 ? "Every folder counts" : n === 1 ? "1 folder does not count" : `${n} folders do not count`;
+  }
+
+  /** "12 notes" for a folder in the list, or a note that it is missing. */
+  private folderDesc(path: string): string {
+    if (!(this.app.vault.getAbstractFileByPath(path) instanceof TFolder)) {
+      return "This folder is not in the vault (any more). Remove it, or make a folder with this path.";
+    }
+    const notes = this.app.vault.getMarkdownFiles().filter((f) => isLeftOut(f.path, [path])).length;
+    return notes === 1 ? "1 note does not count." : `${fmt(notes)} notes do not count.`;
+  }
+
+  private addFolder(): void {
+    new FolderSuggestModal(this.app, this.plugin.settings.excludedFolders, (folder) => {
+      void this.plugin.setFolderCounts(folder.path, false);
+    }).open();
+  }
+
+  private async removeFolder(index: number): Promise<void> {
+    const path = this.plugin.settings.excludedFolders[index];
+    if (path === undefined) return;
+    await this.plugin.setFolderCounts(path, true);
   }
 
   /** Name, links, the state of the stats, and anything that needs attention. */

@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { connect, listTargets, sleep, waitFor } from "./lib/cdp.mjs";
+import { installApp, watchFocus } from "./lib/quiet.mjs";
 
 const { values: args } = parseArgs({
   options: {
@@ -30,8 +31,12 @@ const { values: args } = parseArgs({
     readme: { type: "string" },
     // Only Better Word Count's data.json (settings to take over), without turning that plugin on.
     "bwc-data": { type: "string" },
+    // An update from 1.0.4: this plugin's own data.json is there before the start (the What's new popup shows).
+    update: { type: "boolean", default: false },
     // Run one page script (an async function body in a file) after the start, print its result, and stop.
     probe: { type: "string" },
+    // Show the test windows. By default they are invisible and never take the focus (scripts/lib/quiet.mjs).
+    show: { type: "boolean", default: false },
   },
 });
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
@@ -104,6 +109,9 @@ function prepare() {
   const bwcDir = path.join(cfg, "plugins", "better-word-count");
   const statsFile = args.inside ? path.join(bwcDir, "vault-stats.json") : path.join(cfg, "vault-stats.json");
   if (args.stats) fs.copyFileSync(args.stats, statsFile);
+  if (args.update) {
+    fs.writeFileSync(path.join(own, "data.json"), JSON.stringify({ collectStats: true, statsPath: ".obsidian/vault-stats.json", displaySectionCounts: true, sidebarPlaced: true, backupDone: false, rules: [] }));
+  }
   if (args["bwc-data"]) {
     fs.mkdirSync(bwcDir, { recursive: true });
     fs.copyFileSync(args["bwc-data"], path.join(bwcDir, "data.json"));
@@ -119,8 +127,7 @@ function prepare() {
   json("appearance.json", { theme: "moonstone" });
   json("core-plugins.json", { "file-explorer": true, "global-search": true, switcher: true, "word-count": false });
   for (const [name, text] of Object.entries(NOTES)) fs.writeFileSync(path.join(vault, name), text);
-  const asars = fs.readdirSync(PROFILE).filter((n) => /^obsidian-\d+\.\d+\.\d+\.asar$/.test(n)).sort();
-  if (asars.length) fs.copyFileSync(path.join(PROFILE, asars[asars.length - 1]), path.join(userData, asars[asars.length - 1]));
+  installApp(PROFILE, userData, { show: args.show });
   const id = crypto.createHash("sha1").update(vault).digest("hex").slice(0, 16);
   fs.writeFileSync(path.join(userData, "obsidian.json"), JSON.stringify({ vaults: { [id]: { path: vault, ts: Date.now(), open: true } }, updateDisabled: true }));
   const backup = args.inside ? path.join(cfg, "vault-stats.before-bbwc.json") : statsFile.replace(/\.json$/, ".before-bbwc.json");
@@ -277,7 +284,53 @@ async function readmeShots(cdp, id) {
   await openPage(cdp, "Your data");
   await settingsShot(cdp, path.join(out, "settings-your-data.png"));
   console.log("pictures: the settings pages");
+
+  // Folders that do not count: three folders with notes, two of them in the list.
+  await cdp.call(async (pid) => {
+    const notes = {
+      "Templates/Daily note.md": "# {{date}}\n\n## Plan\n\n- \n\n## Notes\n\n",
+      "Templates/Lecture.md": "# Lecture {{title}}\n\nCourse:: \nDate:: {{date}}\n\n## Summary\n\n## Questions\n",
+      "Clippings/How to take smart notes.md": "Pasted from the web. ".repeat(220),
+      "Clippings/Writing every day.md": "A long article that was clipped, not written. ".repeat(150),
+      "Clippings/Spaced repetition.md": "Copied text about learning. ".repeat(90),
+      "Journal/2026-12-02.md": "Today I worked on the second chapter and wrote the proof of the main lemma.",
+      "Journal/2026-12-03.md": "Fixed the counting of folders. Started the summary of the lecture.",
+    };
+    for (const f of ["Templates", "Clippings", "Journal"]) await app.vault.createFolder(f).catch(() => {});
+    for (const [p, t] of Object.entries(notes)) await app.vault.create(p, t).catch(() => {});
+    await new Promise((r) => setTimeout(r, 500));
+    const p = app.plugins.plugins[pid];
+    await p.setFolderCounts("Templates", false);
+    await p.setFolderCounts("Clippings", false);
+  }, id);
+  await openPage(cdp, "Folders");
+  await settingsShot(cdp, path.join(out, "settings-folders.png"));
+  console.log("picture: settings-folders.png");
   await cdp.call(() => app.setting.close());
+  await sleep(500);
+
+  // The folder menu in the file list: right-click a folder that counts.
+  await cdp.call(async () => {
+    const leaf = app.workspace.getLeavesOfType("file-explorer")[0];
+    if (leaf) await app.workspace.revealLeaf(leaf);
+    await new Promise((r) => setTimeout(r, 400));
+    const el = document.querySelector('.nav-folder-title[data-path="Journal"]');
+    const r = el.getBoundingClientRect();
+    el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.x + 60, clientY: r.y + r.height / 2 }));
+    await new Promise((res) => setTimeout(res, 500));
+  });
+  const menuClip = await cdp.call(() => {
+    const side = document.querySelector(".workspace-split.mod-left-split").getBoundingClientRect();
+    const menu = document.querySelector(".menu").getBoundingClientRect();
+    const x = Math.max(0, side.x);
+    const y = Math.max(0, Math.min(side.y, menu.y - 40));
+    const right = Math.max(side.right, menu.right) + 16;
+    const bottom = Math.min(innerHeight, menu.bottom + 24);
+    return { x, y, width: right - x, height: bottom - y, scale: 1 };
+  });
+  await cdp.screenshot(path.join(out, "folder-menu.png"), { clip: menuClip });
+  console.log("picture: folder-menu.png");
+  await cdp.call(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   console.log("README pictures: " + out);
 }
 
@@ -285,6 +338,7 @@ async function readmeShots(cdp, id) {
 const dirs = prepare();
 const source = args.stats ? JSON.parse(fs.readFileSync(args.stats, "utf8")) : null;
 const child = spawn(BIN, [`--remote-debugging-port=${port}`, `--user-data-dir=${dirs.userData}`, "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--force-device-scale-factor=2"], { stdio: "ignore" });
+const focus = watchFocus(child.pid);
 const errors = [];
 let cdp;
 const quit = async () => {
@@ -326,14 +380,37 @@ try {
   await cdp.send("Page.enable");
   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
   const ready = () => waitFor(() => cdp.evaluate("!!(window.app && app.workspace && app.workspace.layoutReady && app.plugins)"), { timeout: 45000, interval: 100, message: "workspace" });
+  // The What's new popup opens once, when the plugin starts after an update. Community plugins
+  // are off in a new vault, so the plugin first starts when the test turns them on (before the
+  // reload): look for the popup there, and after the reload, and keep pictures of its slides.
+  let popupAtStart = false;
+  const catchPopup = async (timeout) => {
+    if (popupAtStart) return;
+    popupAtStart = await waitFor(() => cdp.call(() => !!document.querySelector(".bbwc-whatsnew-modal")), { timeout, interval: 100 })
+      .then(() => true)
+      .catch(() => false);
+    if (!popupAtStart || args.probe || args.readme) return;
+    fs.mkdirSync(shots, { recursive: true });
+    for (let i = 1; i <= 2; i++) {
+      await sleep(400);
+      const clip = await cdp.call(() => {
+        const r = document.querySelector(".bbwc-whatsnew-modal").getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height, scale: 1 };
+      });
+      await cdp.screenshot(path.join(shots, `whatsnew-${i}.png`), { clip });
+      await cdp.call(() => document.querySelector(".bbwc-whatsnew-next").click());
+    }
+  };
   await ready();
   if (await cdp.call(() => !app.plugins.isEnabled())) {
     await cdp.call(() => app.plugins.setEnable(true));
+    await catchPopup(6000);
     await cdp.send("Page.reload");
     await sleep(500);
     await ready();
   }
   await waitFor(() => cdp.call((id) => !!(app.plugins.plugins[id] && app.plugins.plugins[id].statsManager && app.plugins.plugins[id].statsManager.vaultStats), ID), { timeout: 30000, interval: 100, message: "plugin and stats" });
+  await catchPopup(2000);
   await cdp.call(() => document.querySelectorAll(".modal-container .modal-close-button").forEach((b) => b.click()));
   const P = `app.plugins.plugins["${ID}"]`;
   const ev = (expr) => cdp.evaluate(expr);
@@ -343,6 +420,7 @@ try {
     const body = fs.readFileSync(args.probe, "utf8");
     const out = await cdp.evaluate(`(async () => { ${body} })()`);
     console.log(JSON.stringify(out, null, 2));
+    console.log("popup at start: " + popupAtStart + "; errors: " + JSON.stringify(errors));
     console.log(JSON.stringify((await listTargets(port)).map((x) => ({ type: x.type, title: x.title, url: x.url })), null, 2));
   } else if (args.readme) {
     await readmeShots(cdp, ID);
@@ -528,8 +606,8 @@ try {
     return n;
   };
   const today = await ev(`${P}.statsManager.today`);
-  const typeWords = async (text) => {
-    await cdp.call(() => app.workspace.openLinkText("Extrema", "", false));
+  const typeWords = async (text, note = "Extrema") => {
+    await cdp.call((n) => app.workspace.openLinkText(n, "", false), note);
     await sleep(400);
     await cdp.call(() => {
       const leaf = app.workspace.activeLeaf;
@@ -544,6 +622,139 @@ try {
     await sleep(150);
     await cdp.send("Input.insertText", { text });
   };
+
+  await check("folders that do not count: + in the settings, the folder menu, rename, remove", async () => {
+    if (!(await ev(`${P}.statsManager.canWrite()`))) return "skipped: Better Word Count is on";
+    const stats = () =>
+      cdp.call(async (id) => {
+        const p = app.plugins.plugins[id];
+        await p.statsManager.recalcTotals();
+        const s = p.statsManager;
+        return { total: s.getTotal("words"), files: s.getTotalFiles(), daily: s.getDaily("words"), list: [...p.settings.excludedFolders] };
+      }, ID);
+    // The folder menu as Obsidian builds it: returns the titles, or runs the item with this title.
+    const folderMenu = (folder, run) =>
+      cdp.call(
+        async (f, r) => {
+          const items = [];
+          // A stand-in menu: the other plugins' menu code may call any method, so unknown ones do nothing.
+          const loose = (obj) => {
+            const px = new Proxy(obj, { get: (t, k) => (k in t ? t[k] : k === "then" ? undefined : () => px) });
+            return px;
+          };
+          const menu = loose({
+            addItem(cb) {
+              const it = loose({ title: "", fn: null, setTitle(t) { this.title = t; return this; }, onClick(fn) { this.fn = fn; return this; } });
+              cb(it);
+              items.push(it);
+              return this;
+            },
+          });
+          app.workspace.trigger("file-menu", menu, app.vault.getAbstractFileByPath(f), "file-explorer-context-menu");
+          if (r) {
+            const it = items.find((i) => i.title === r);
+            if (!it) throw new Error(`no "${r}" in the menu of ${f}: ${items.map((i) => i.title).join(", ")}`);
+            await it.fn();
+            await new Promise((res) => setTimeout(res, 600));
+          }
+          return items.map((i) => i.title);
+        },
+        folder,
+        run || ""
+      );
+    await cdp.call(async () => {
+      await app.vault.createFolder("Clippings/Old");
+      await app.vault.create("Clippings/Article.md", "A pasted article with exactly eight words here.");
+      await app.vault.create("Clippings/Old/Older.md", "Two words.");
+    });
+    await sleep(600);
+    const s0 = await stats();
+    assert(s0.list.length === 0, "the list is not empty at the start: " + s0.list.join(", "));
+
+    // 1. "+" in the settings opens a folder search; the pick leaves out both notes at once.
+    await openSettings(cdp, ID);
+    await openPage(cdp, "Folders");
+    const picked = await cdp.call(async () => {
+      const m = app.setting.modalEl;
+      const doc = m.ownerDocument;
+      m.querySelector("[aria-label='Add folder']").click();
+      await new Promise((r) => setTimeout(r, 500));
+      const input = doc.querySelector(".prompt-input");
+      input.value = "Clipp";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 400));
+      const items = Array.from(doc.querySelectorAll(".suggestion-item"));
+      const it = items.find((i) => i.innerText.trim() === "Clippings");
+      if (!it) throw new Error("the search offers: " + items.map((i) => i.innerText).join(", "));
+      it.click();
+      await new Promise((r) => setTimeout(r, 1200));
+      return m.querySelector(".vertical-tab-content").innerText;
+    });
+    const s1 = await stats();
+    assert(JSON.stringify(s1.list) === '["Clippings"]', "list after +: " + s1.list.join(", "));
+    assert(s1.total === s0.total - 10 && s1.files === s0.files - 2, `total ${s0.total} -> ${s1.total}, notes ${s0.files} -> ${s1.files}`);
+    assert(/2 notes do not count/.test(picked), "the row does not say 2 notes: " + picked.slice(0, 200));
+    await toRoot(cdp);
+    const value = await cdp.call(() => app.setting.modalEl.innerText);
+    assert(/1 folder does not count/.test(value), "the Folders entry does not show the count");
+
+    // 2. Writing in a left-out note adds nothing to Daily.
+    await cdp.call(() => app.setting.close());
+    await typeWords(" Five more words typed here.", "Clippings/Article");
+    await sleep(1500);
+    const s2 = await stats();
+    assert(s2.daily === s1.daily, `Daily changed from ${s1.daily} to ${s2.daily}`);
+    const entry = await ev(`!!${P}.statsManager.vaultStats.modifiedFiles["Clippings/Article.md"]`);
+    assert(!entry, "the left-out note was stored for today");
+
+    // 3. The folder menu: a folder inside a listed folder has no switch; the listed folder counts again.
+    const inner = await folderMenu("Clippings/Old");
+    assert(!inner.some((t) => /this folder/.test(t)), "a folder in a listed folder offers: " + inner.join(", "));
+    await folderMenu("Clippings", "Count words in this folder again");
+    const s3 = await stats();
+    assert(s3.list.length === 0 && s3.total === s0.total + 5 && s3.files === s0.files, `after "count again": ${JSON.stringify(s3)}`);
+    await folderMenu("Clippings/Old", "Do not count words in this folder");
+    const s4 = await stats();
+    assert(JSON.stringify(s4.list) === '["Clippings/Old"]' && s4.total === s3.total - 2, `after "do not count": ${JSON.stringify(s4)}`);
+
+    // 4. A renamed folder stays in the list with its new path.
+    await cdp.call(async () => {
+      await app.fileManager.renameFile(app.vault.getAbstractFileByPath("Clippings"), "Web clips");
+    });
+    await sleep(1200);
+    const s5 = await stats();
+    assert(JSON.stringify(s5.list) === '["Web clips/Old"]' && s5.total === s4.total, `after the rename: ${JSON.stringify(s5)}`);
+
+    // 5. The settings search finds the page; the x of a row takes the folder off the list.
+    await openSettings(cdp, ID);
+    const found = await cdp.call(async () => {
+      const m = app.setting.modalEl;
+      const input = m.querySelector('input[type="search"]');
+      input.value = "folders that do not count";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 800));
+      const text = m.innerText;
+      input.value = "";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 300));
+      return /Right-click a folder/.test(text);
+    });
+    assert(found, "the settings search does not find the Folders page");
+    await openPage(cdp, "Folders");
+    await cdp.call(async () => {
+      app.setting.modalEl.querySelector(".mod-list [aria-label='Delete']").click();
+      await new Promise((r) => setTimeout(r, 1200));
+    });
+    const s6 = await stats();
+    assert(s6.list.length === 0 && s6.total === s3.total && s6.files === s0.files, `after x: ${JSON.stringify(s6)}`);
+    await cdp.call(() => app.setting.close());
+
+    await cdp.call(async () => {
+      await app.vault.delete(app.vault.getAbstractFileByPath("Web clips"), true);
+    });
+    await sleep(500);
+    return `total ${s0.total} -> ${s1.total} -> ${s6.total}; Daily stays ${s2.daily}; menu, rename, search, x`;
+  });
 
   if (!args.inside) {
     await check("uninstalling Better Word Count keeps the stats file and every day", async () => {
@@ -632,7 +843,7 @@ try {
     return `${r.n} tab in the right sidebar`;
   });
 
-  await check("settings: overview, four pages, native controls, settings search", async () => {
+  await check("settings: overview, five pages, native controls, settings search", async () => {
     await openSettings(cdp, ID);
     const root = await cdp.call(() => {
       const m = app.setting.modalEl;
@@ -643,7 +854,7 @@ try {
       };
     });
     assert(root.header, "no overview header");
-    assert(JSON.stringify(root.pages) === JSON.stringify(["What counts", "Status bar", "Charts", "Your data"]), "pages: " + root.pages.join(", "));
+    assert(JSON.stringify(root.pages) === JSON.stringify(["What counts", "Folders", "Status bar", "Charts", "Your data"]), "pages: " + root.pages.join(", "));
     assert(root.links.length === 3 && root.links.every((h) => h.startsWith("https://github.com/Saiki77/better-better-word-count")), "links: " + root.links.join(", "));
     await openPage(cdp, "Status bar");
     const toggled = await cdp.call(async (id) => {
@@ -676,6 +887,50 @@ try {
     return `${root.pages.join(" | ")}; toggle works; search finds "Words per page"`;
   });
 
+  await check(args.update ? "What's new: shows once after an update" : "What's new: no popup on a fresh install", async () => {
+    const seen = await ev(`${P}.settings.whatsNewSeen`);
+    const version = await ev(`${P}.manifest.version`);
+    if (args.update) {
+      assert(popupAtStart, "no popup after the update");
+      assert(seen === version, "not recorded as seen: " + seen);
+      // Off and on again: no second popup.
+      await cdp.call(async (id) => {
+        await app.plugins.disablePlugin(id);
+        await app.plugins.enablePlugin(id);
+      }, ID);
+      await sleep(2500);
+      const again = await cdp.call(() => !!document.querySelector(".bbwc-whatsnew-modal"));
+      assert(!again, "the popup shows again after a reload");
+    } else {
+      assert(!popupAtStart, "a fresh install shows the popup");
+      assert(seen === version, "a fresh install is not recorded as seen: " + seen);
+    }
+    // The command shows every slide; the heights stay the same; the action opens the settings.
+    const r = await cdp.call(async (id) => {
+      app.commands.executeCommandById(id + ":show-whats-new");
+      await new Promise((res) => setTimeout(res, 500));
+      const m = document.querySelector(".bbwc-whatsnew-modal");
+      const slides = m.querySelectorAll(".bbwc-whatsnew-slide").length;
+      const heights = [];
+      for (let i = 0; i < slides; i++) {
+        heights.push(Math.round(m.getBoundingClientRect().height));
+        if (i < slides - 1) m.querySelector(".bbwc-whatsnew-next").click();
+        await new Promise((res) => setTimeout(res, 150));
+      }
+      const imgs = Array.from(m.querySelectorAll(".bbwc-whatsnew-stage img")).map((i) => i.naturalWidth);
+      m.querySelector(".bbwc-whatsnew-try").click();
+      await new Promise((res) => setTimeout(res, 1200));
+      const tab = app.setting.activeTab && app.setting.activeTab.id;
+      app.setting.close();
+      return { slides, heights, imgs, tab };
+    }, ID);
+    assert(r.slides === 2, "slides: " + r.slides);
+    assert(new Set(r.heights).size === 1, "the height changes between slides: " + r.heights.join(", "));
+    assert(r.imgs.every((w) => w === 1280), "pictures not loaded: " + r.imgs.join(", "));
+    assert(r.tab === ID, "the action did not open this plugin's settings: " + r.tab);
+    return `seen ${seen}; ${r.slides} slides, ${r.heights[0]} px high; pictures 1280 px; action opens the settings`;
+  });
+
   await check("command: Insert word chart", async () => {
     const has = await cdp.call((id) => !!app.commands.commands[id + ":insert-word-chart"] && !!app.commands.commands[id + ":open-word-stats"], ID);
     assert(has, "commands missing");
@@ -685,7 +940,7 @@ try {
     fs.mkdirSync(shots, { recursive: true });
     await openSettings(cdp, ID);
     await settingsShot(cdp, path.join(shots, "settings-0-overview.png"));
-    const pages = ["What counts", "Status bar", "Charts", "Your data"];
+    const pages = ["What counts", "Folders", "Status bar", "Charts", "Your data"];
     for (let i = 0; i < pages.length; i++) {
       await openPage(cdp, pages[i]);
       const height = await cdp.call(() => {
@@ -715,6 +970,10 @@ try {
 } catch (e) {
   fail("smoke run", e);
 } finally {
+  const taken = focus.stop();
+  if (args.show) console.log("(windows shown: --show)");
+  else if (taken) fail("the test Obsidian never takes the focus", `it was the front app ${taken} times (checked every 250 ms)`);
+  else pass("the test Obsidian never takes the focus", "invisible windows, checked every 250 ms");
   if (!args.keep) await quit();
 }
 console.log(`\n${passed} passed, ${failed} failed`);

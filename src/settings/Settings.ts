@@ -48,6 +48,8 @@ export interface BetterWordCountSettings {
   statsPath: string;
   /** What does not count. Replaces Better Word Count's "countComments" switch. */
   rules: Rule[];
+  /** Folders whose notes do not count for today's words, the vault total and the notes count. */
+  excludedFolders: string[];
   /** Plain-word chart blocks shown in the sidebar panel. */
   sidebarCharts: string[];
   /** True when the settings came from Better Word Count at the first start. */
@@ -58,6 +60,10 @@ export interface BetterWordCountSettings {
   lastWriteMtime: number;
   /** True after the first start put the "Word stats" tab in the right sidebar. */
   sidebarPlaced: boolean;
+  /** Show the "What's new" popup after an update that brings new features. */
+  showWhatsNew: boolean;
+  /** The popup version seen last ("" = none yet). */
+  whatsNewSeen: string;
 }
 
 export const DEFAULT_SETTINGS: BetterWordCountSettings = {
@@ -96,11 +102,14 @@ export const DEFAULT_SETTINGS: BetterWordCountSettings = {
   // Set at load from Vault#configDir (the config folder is not always ".obsidian").
   statsPath: "",
   rules: [],
+  excludedFolders: [],
   sidebarCharts: ["today's numbers", "calendar of words written\nlast 4 months", "words in the vault\nthis year"],
   importedFromBwc: false,
   backupDone: false,
   lastWriteMtime: 0,
   sidebarPlaced: false,
+  showWhatsNew: true,
+  whatsNewSeen: "",
 };
 
 /** A fresh copy: Better Word Count changed DEFAULT_SETTINGS itself with Object.assign. */

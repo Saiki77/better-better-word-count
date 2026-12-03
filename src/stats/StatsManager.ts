@@ -4,6 +4,7 @@ import type { Day, FileStat, VaultStatistics } from "./Stats";
 import type { Counter } from "src/rules/Counter";
 import { COUNT_KEYS, type CountKey, type Counts } from "src/rules/types";
 import { bwcCounter, statsInPluginFolder } from "./bwc";
+import { isLeftOut } from "src/utils/folders";
 
 /** Charts and the sidebar listen for this after every change of the stats. */
 export const STATS_EVENT = "better-better-word-count:stats";
@@ -46,12 +47,17 @@ export default class StatsManager {
   private saveMtimeSoon;
   /** The note as it was before its first edit today (Better Word Count lost the words of that first edit). */
   private startText = new Map<string, string>();
+  /** A note moved into or out of a folder that does not count: count today's numbers again. */
+  private foldersChangedSoon;
 
   constructor(plugin: BetterWordCount) {
     this.plugin = plugin;
     this.debounceChange = debounce((text: string) => this.change(text), 50, false);
     this.reloadSoon = debounce(() => this.reload(), 1500, true);
     this.saveMtimeSoon = debounce(() => this.plugin.saveSettings(), 5000, true);
+    this.foldersChangedSoon = debounce(() => {
+      void this.foldersChanged();
+    }, 500, true);
     const vault = plugin.app.vault;
     plugin.registerEvent(
       vault.on("rename", (file, oldPath) => {
@@ -61,6 +67,7 @@ export default class StatsManager {
           delete mod[oldPath];
         }
         this.cache.delete(oldPath);
+        if (this.countsNote(oldPath) !== this.countsNote(file.path)) this.foldersChangedSoon();
       })
     );
     plugin.registerEvent(
@@ -70,6 +77,11 @@ export default class StatsManager {
         this.cache.delete(file.path);
       })
     );
+  }
+
+  /** False for notes in a folder that does not count. */
+  countsNote(path: string): boolean {
+    return !isLeftOut(path, this.plugin.settings.excludedFolders ?? []);
   }
 
   private get path(): string {
@@ -178,9 +190,12 @@ export default class StatsManager {
   }
 
   private sumDaily(day: Day): void {
-    const mod = Object.values(this.vaultStats?.modifiedFiles ?? {});
+    const all = Object.entries(this.vaultStats?.modifiedFiles ?? {});
     // No notes edited today in the file: keep the stored numbers (never lower Daily to 0 from nothing).
-    if (!mod.length) return;
+    if (!all.length) return;
+    // Notes in folders that do not count keep their entry (so they count again when the folder
+    // leaves the list today), but add nothing.
+    const mod = all.filter(([path]) => this.countsNote(path)).map(([, f]) => f);
     for (const k of COUNT_KEYS) {
       const sum = mod.reduce((s, f) => s + Math.max(0, (f[k]?.current ?? 0) - (f[k]?.initial ?? 0)), 0);
       day[k] = k === "pages" ? round1(sum) : sum;
@@ -217,6 +232,7 @@ export default class StatsManager {
   public noteEdit(before: { toString(): string }, text: string): void {
     const path = this.plugin.app.workspace.getActiveFile()?.path;
     const mod = this.vaultStats?.modifiedFiles;
+    if (path && !this.countsNote(path)) return;
     if (path && mod && !mod[path] && !this.startText.has(path)) this.startText.set(path, before.toString());
     this.debounceChange(text);
   }
@@ -236,7 +252,7 @@ export default class StatsManager {
       await this.takeOverIfNeeded();
     }
     const fileName = this.plugin.app.workspace.getActiveFile()?.path;
-    if (!fileName) return;
+    if (!fileName || !this.countsNote(fileName)) return;
     if (this.today !== todayKey() || !this.day()) await this.updateToday();
     const day = this.day();
     if (!day) return;
@@ -301,6 +317,7 @@ export default class StatsManager {
     const sum = zero();
     const vault = this.plugin.app.vault;
     for (const file of vault.getMarkdownFiles()) {
+      if (!this.countsNote(file.path)) continue;
       let entry = this.cache.get(file.path);
       if (!entry || entry.mtime !== file.stat.mtime || entry.size !== file.stat.size) {
         const text = await vault.cachedRead(file);
@@ -341,6 +358,28 @@ export default class StatsManager {
     if (this.canWrite()) {
       const t = await this.calcTotals();
       for (const k of COUNT_KEYS) day[TOTAL_KEY[k]] = t[k];
+      await this.save();
+    }
+    this.changed();
+  }
+
+  /**
+   * The list of folders that do not count changed: count today's words and the vault total again.
+   * Past days keep their numbers.
+   */
+  async foldersChanged(): Promise<void> {
+    if (!this.vaultStats) return;
+    if (this.today !== todayKey() || !this.day()) {
+      await this.updateToday();
+      return;
+    }
+    const day = this.day();
+    if (!day) return;
+    this.sumDaily(day);
+    if (this.canWrite()) {
+      const t = await this.calcTotals();
+      for (const k of COUNT_KEYS) day[TOTAL_KEY[k]] = t[k];
+      day.files = this.getTotalFiles();
       await this.save();
     }
     this.changed();
@@ -394,8 +433,9 @@ export default class StatsManager {
     return Number(this.day()?.[TOTAL_KEY[key]]) || 0;
   }
 
+  /** Notes in the vault, without the notes in folders that do not count. */
   public getTotalFiles(): number {
-    return this.plugin.app.vault.getMarkdownFiles().length;
+    return this.plugin.app.vault.getMarkdownFiles().filter((f) => this.countsNote(f.path)).length;
   }
 
   // The API of Better Word Count, kept for scripts that use it.

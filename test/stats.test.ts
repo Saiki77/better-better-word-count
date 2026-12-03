@@ -19,7 +19,7 @@ interface Fake {
   settingsSaved: number;
 }
 
-function setup(statsJson: unknown | string | null, opts: { bwcOn?: boolean; notes?: Record<string, string>; bwcData?: unknown; lastWriteMtime?: number } = {}) {
+function setup(statsJson: unknown | string | null, opts: { bwcOn?: boolean; notes?: Record<string, string>; bwcData?: unknown; lastWriteMtime?: number; excluded?: string[] } = {}) {
   const fake: Fake = { files: new Map(), mtimes: new Map(), notes: new Map(Object.entries(opts.notes ?? {})), bwcOn: !!opts.bwcOn, active: "", events: [], settingsSaved: 0 };
   let clock = 1000;
   const write = (p: string, data: string) => {
@@ -30,7 +30,7 @@ function setup(statsJson: unknown | string | null, opts: { bwcOn?: boolean; note
   if (opts.bwcData) write(".obsidian/plugins/better-word-count/data.json", JSON.stringify(opts.bwcData));
   const tfiles = () => [...fake.notes.keys()].map((p) => new TFile(p, p.length, fake.notes.get(p)!.length));
   const plugin = {
-    settings: { statsPath: ".obsidian/vault-stats.json", pageWords: 300, backupDone: false, lastWriteMtime: opts.lastWriteMtime ?? 0 },
+    settings: { statsPath: ".obsidian/vault-stats.json", pageWords: 300, backupDone: false, lastWriteMtime: opts.lastWriteMtime ?? 0, excludedFolders: opts.excluded ?? [] },
     counter: new Counter(defaultRules(true)),
     bwcIsOn: () => fake.bwcOn,
     saveSettings: async () => {
@@ -229,4 +229,45 @@ test("a takeover never lowers Daily when the file has no per-note values for tod
   const { sm } = setup({ history: { [TODAY]: day(50, 500) }, modifiedFiles: {} }, { notes: { "a.md": "One two." } });
   await sm.load();
   assert.equal(sm.getDaily("words"), 50);
+});
+
+test("folders that do not count: their notes add nothing to Daily, Total or the notes count", async () => {
+  const notes = { "Notes/a.md": "One two three.", "Templates/t.md": "Four five six seven.", "Templates/Sub/u.md": "Eight nine." };
+  const { sm, fake, stored } = setup({ history: {}, modifiedFiles: {} }, { notes, excluded: ["Templates"] });
+  await sm.load();
+  assert.equal(stored().history[TODAY].totalWords, 3, "only Notes/a.md counts");
+  assert.equal(stored().history[TODAY].files, 1);
+  fake.active = "Templates/t.md";
+  sm.noteEdit("Four five six seven.", "Four five six seven. Many more words here.");
+  await sm.change("Four five six seven. Many more words here.");
+  assert.equal(sm.getDaily("words"), 0, "an edit in a left-out folder adds nothing");
+  assert.equal(stored().modifiedFiles["Templates/t.md"], undefined);
+  fake.active = "Notes/a.md";
+  await sm.change("One two three.");
+  await sm.change("One two three. Four.");
+  assert.equal(sm.getDaily("words"), 1);
+});
+
+test("changing the folder list recounts today only; past days stay", async () => {
+  const past = { "2025-05-05": day(321, 9999) };
+  const notes = { "Notes/a.md": "One two three.", "Clippings/c.md": "A pasted article of six words." };
+  const { sm, fake, plugin, stored } = setup({ history: { ...past }, modifiedFiles: {} }, { notes });
+  await sm.load();
+  fake.active = "Clippings/c.md";
+  await sm.change("A pasted article of six words.");
+  fake.notes.set("Clippings/c.md", "A pasted article of six words. And four words more.");
+  await sm.change("A pasted article of six words. And four words more.");
+  assert.equal(sm.getDaily("words"), 4);
+  assert.equal(stored().history[TODAY].totalWords, 3 + 10);
+  plugin.settings.excludedFolders = ["Clippings"];
+  await sm.foldersChanged();
+  assert.equal(sm.getDaily("words"), 0, "today's words from the folder are gone");
+  assert.equal(stored().history[TODAY].totalWords, 3);
+  assert.equal(stored().history[TODAY].files, 1);
+  assert.deepEqual(stored().history["2025-05-05"], past["2025-05-05"], "a past day is untouched");
+  assert.ok(stored().modifiedFiles["Clippings/c.md"], "the note's entry stays");
+  plugin.settings.excludedFolders = [];
+  await sm.foldersChanged();
+  assert.equal(sm.getDaily("words"), 4, "the words come back when the folder counts again");
+  assert.equal(stored().history[TODAY].totalWords, 13);
 });

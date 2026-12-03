@@ -11,6 +11,7 @@
 | | |
 |---|---|
 | **Choose what counts** | Rules in plain words: "code blocks: easy-tikz", "from `%%` to `%%`", "lines that contain TODO". No regex needed. |
+| **Leave out folders** | Templates, clipped articles or an archive: right-click a folder, or add it in the settings. |
 | **Keep your history** | Uses Better Word Count's stats file in place. Every day stays, and you can go back at any time. |
 | **Keep your settings** | Takes over your status bar layout, section counts and page size at the first start. |
 | **See your writing** | A calendar, the words in your vault, the words per day and today's numbers, in any note and in the sidebar. |
@@ -28,13 +29,14 @@ This plugin is made to replace Better Word Count without losing anything.
 | **While Better Word Count is on** | Only reads the stats file. Two writers would overwrite each other's numbers for today. |
 | **When you turn Better Word Count off** | Reads the file again, then recounts today's start values with your rules. Daily does not jump. |
 | **When you change a rule** | Recounts today's start values again. Daily does not jump. |
+| **When you leave out a folder** | Recounts today's words and the vault total without it. Past days keep their numbers. |
 | **If the file cannot be read** | Never writes over it. A notice tells you. |
 | **When you uninstall Better Word Count** | Nothing happens to your stats. Obsidian deletes only the plugin's own folder, and the stats file is not in it. If you moved the stats file into a plugin folder, the plugin warns you and moves it to a safe place with one click. |
 | **If you want to go back** | Turn Better Word Count on again. It continues with the same file, including the days this plugin wrote. |
 
 ![The "Your data" settings page: what the plugin did with your history](docs/images/settings-your-data.png)
 
-**How this is tested.** 34 unit tests cover the stats file: old days and unknown fields stay, nothing is written while Better Word Count is on, the takeover, rule changes, a broken file, and a stats file in a plugin folder. A second test starts a separate Obsidian with a throwaway vault and a real stats file, and checks the plugin in the real app. It covers the settings import, the read-only mode, the takeover (every old day unchanged, backup equal to the original), and an uninstall of Better Word Count (the stats file stays).
+**How this is tested.** 44 unit tests cover the stats file: old days and unknown fields stay, nothing is written while Better Word Count is on, the takeover, rule changes, a broken file, and a stats file in a plugin folder. A second test starts a separate Obsidian with a throwaway vault and a real stats file, and checks the plugin in the real app. It covers the settings import, the read-only mode, the takeover (every old day unchanged, backup equal to the original), an uninstall of Better Word Count (the stats file stays), and folders that do not count.
 
 ### Switch from Better Word Count
 
@@ -47,7 +49,9 @@ This plugin is made to replace Better Word Count without losing anything.
 
 The settings use Obsidian's own pages, and Obsidian's settings search finds them. The overview shows if your stats are saved, your days of history, and links to this page.
 
-![The settings: overview and four pages](docs/images/settings-overview.png)
+![The settings: overview and five pages](docs/images/settings-overview.png)
+
+After an update with new features, a short "What's new" popup shows them once. It loads nothing from the internet. Turn it off with "Show what's new after updates".
 
 ## Choose what counts
 
@@ -71,6 +75,16 @@ New vaults start with rules for Easy TikZ charts and comments, and with ready ru
 ![Try your rules: the left-out parts are struck through](docs/images/try-your-rules.png)
 
 **For experts.** Each rule can use your own regex ("Write my own regex"). Before the plugin uses it, it runs the regex on a long test note in a worker with a 300 ms limit. A regex that is too slow is paused, so it cannot freeze Obsidian.
+
+## Folders that do not count
+
+Leave a whole folder out of today's words, the vault total, the notes count and the charts. Right-click the folder in the file list and choose **Do not count words in this folder**.
+
+![The folder menu in the file list, with "Do not count words in this folder"](docs/images/folder-menu.png)
+
+The settings page **Folders** lists them: **+** adds a folder from a search, **×** counts it again. A renamed folder stays in the list. Past days keep their numbers, and a note in such a folder still shows its own words in the status bar.
+
+![The Folders settings page with two folders that do not count](docs/images/settings-folders.png)
 
 ## Charts in notes and the sidebar
 
@@ -134,7 +148,7 @@ npm run build
 ```
 
 - `npm test` runs the unit tests (rules, stats file, charts).
-- `node scripts/smoke.mjs --stats <vault-stats.json> --bwc <better-word-count folder>` starts a separate Obsidian with a throwaway vault and checks the plugin in the real app. It never opens your vaults.
+- `node scripts/smoke.mjs --stats <vault-stats.json> --bwc <better-word-count folder>` starts a separate Obsidian with a throwaway vault and checks the plugin in the real app. It never opens your vaults. The test Obsidian is invisible and never takes the focus, so you can keep working; add `--show` to see it.
 - `node scripts/smoke.mjs --readme docs/images --stats demo.json --bwc-data scripts/demo-bwc-data.json` makes the pictures in this README. Make `demo.json` with `node scripts/demo-stats.mjs demo.json`.
 
 Problems and ideas: [open an issue](https://github.com/Saiki77/better-better-word-count/issues).

@@ -17,6 +17,7 @@ await esbuild.build({
   format: "cjs",
   outdir: out,
   logLevel: "warning",
+  loader: { ".webp": "dataurl" },
   alias: { src: path.join(root, "src"), obsidian: path.join(root, "test", "obsidian-stub.ts") },
 });
 

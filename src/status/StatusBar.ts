@@ -60,7 +60,7 @@ export default class StatusBar {
   private async value(metric: Metric, file: Counts | null): Promise<number> {
     const stats = this.plugin.statsManager;
     if (metric.counter === MetricCounter.files) {
-      return stats ? stats.getTotalFiles() : this.plugin.app.vault.getMarkdownFiles().length;
+      return stats ? stats.getTotalFiles() : this.plugin.countedNotes().length;
     }
     const key = COUNTER_KEY[metric.counter];
     if (!key) return 0;

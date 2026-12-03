@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.5
+
+- Folders that do not count: their notes stay out of today's words, the vault total, the notes count and the charts. Right-click a folder and choose "Do not count words in this folder", or use the new settings page "Folders" (+ adds a folder from a search). Past days keep their numbers. A renamed folder stays in the list.
+- "Count words" on a folder says when the folder does not count.
+- A "What's new" popup shows new features once after an update (never on a fresh install). Turn it off with "Show what's new after updates"; the command "Show what's new" opens it at any time.
+
 ## 1.0.4
 
 - Settings: four native settings pages (What counts, Status bar, Charts, Your data) with Obsidian's settings search. "Section word counts", "Words per page", "Collect statistics" and "Stats file" can be found from the search.
