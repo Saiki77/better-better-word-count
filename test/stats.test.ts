@@ -224,3 +224,9 @@ test("no move while Better Word Count is on, and never over an existing file", a
   assert.match((await sm.moveTo(".obsidian/other.json")) ?? "", /exists already/);
   assert.equal(plugin.settings.statsPath, ".obsidian/vault-stats.json");
 });
+
+test("a takeover never lowers Daily when the file has no per-note values for today", async () => {
+  const { sm } = setup({ history: { [TODAY]: day(50, 500) }, modifiedFiles: {} }, { notes: { "a.md": "One two." } });
+  await sm.load();
+  assert.equal(sm.getDaily("words"), 50);
+});

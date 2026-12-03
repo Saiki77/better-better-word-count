@@ -24,6 +24,12 @@ const { values: args } = parseArgs({
     keep: { type: "boolean", default: false },
     // The risky case: the stats file lies in Better Word Count's own folder.
     inside: { type: "boolean", default: false },
+    // Screenshots of the settings page (every tab, scrolled).
+    settings: { type: "boolean", default: false },
+    // Clean pictures for the README into this folder (use with demo stats; no checks run).
+    readme: { type: "string" },
+    // Only Better Word Count's data.json (settings to take over), without turning that plugin on.
+    "bwc-data": { type: "string" },
   },
 });
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
@@ -96,6 +102,10 @@ function prepare() {
   const bwcDir = path.join(cfg, "plugins", "better-word-count");
   const statsFile = args.inside ? path.join(bwcDir, "vault-stats.json") : path.join(cfg, "vault-stats.json");
   if (args.stats) fs.copyFileSync(args.stats, statsFile);
+  if (args["bwc-data"]) {
+    fs.mkdirSync(bwcDir, { recursive: true });
+    fs.copyFileSync(args["bwc-data"], path.join(bwcDir, "data.json"));
+  }
   if (args.inside && args.bwc) {
     const data = JSON.parse(fs.readFileSync(path.join(bwcDir, "data.json"), "utf8"));
     data.statsPath = ".obsidian/plugins/better-word-count/vault-stats.json";
@@ -116,6 +126,123 @@ function prepare() {
 }
 
 const sha = (f) => (fs.existsSync(f) ? crypto.createHash("sha1").update(fs.readFileSync(f)).digest("hex") : null);
+
+
+// ------------------------------------------------------------ README pictures
+async function mountSettings(cdp, id) {
+  await cdp.call((pid) => {
+    document.querySelectorAll(".bbwc-shot-frame").forEach((e) => e.remove());
+    const bg = document.body.createDiv({ cls: "modal-container mod-dim bbwc-shot-frame" });
+    bg.createDiv({ cls: "modal-bg" });
+    const modal = bg.createDiv({ cls: "modal mod-settings mod-sidebar-layout" });
+    const content = modal.createDiv({ cls: "modal-content vertical-tabs-container" });
+    const side = content.createDiv({ cls: "vertical-tab-header" });
+    side.createDiv({ cls: "vertical-tab-header-group-title", text: "Community plugins" });
+    side.createDiv({ cls: "vertical-tab-nav-item is-active", text: "Better Better Word Count" });
+    const holder = content.createDiv({ cls: "vertical-tab-content-container" });
+    const tab = app.setting.pluginTabs.find((t) => t.id === pid);
+    holder.appendChild(tab.containerEl);
+    tab.display();
+  }, id);
+  await sleep(600);
+}
+
+async function readmeShots(cdp, id) {
+  const out = path.resolve(args.readme);
+  fs.mkdirSync(out, { recursive: true });
+  try {
+    const { windowId } = await cdp.send("Browser.getWindowForTarget");
+    await cdp.send("Browser.setWindowBounds", { windowId, bounds: { width: 1400, height: 900 } });
+    await sleep(800);
+  } catch (e) {
+    console.log("window size not set: " + e.message);
+  }
+  const clip = (sel) =>
+    cdp.call((s) => {
+      const r = document.querySelector(s).getBoundingClientRect();
+      return { x: Math.max(0, r.x), y: Math.max(0, r.y), width: r.width, height: Math.min(r.height, innerHeight - Math.max(0, r.y)), scale: 1 };
+    }, sel);
+  const shot = async (name, sel) => {
+    await cdp.call(() => document.querySelectorAll(".notice").forEach((n) => n.remove()));
+    const params = sel ? { clip: await clip(sel) } : {};
+    await cdp.screenshot(path.join(out, name), params);
+    console.log("picture: " + name);
+  };
+
+  // Room for the note, section counts on, and today's demo numbers (the throwaway vault has only two notes).
+  await cdp.call((pid) => {
+    app.workspace.leftSplit.collapse();
+    const p = app.plugins.plugins[pid];
+    p.settings.displaySectionCounts = true;
+    p.onDisplaySectionCountsChange();
+    const sm = p.statsManager;
+    const days = Object.keys(sm.vaultStats.history).sort();
+    const prev = sm.vaultStats.history[days[days.length - 2]];
+    const today = sm.vaultStats.history[sm.today];
+    today.words = 1240;
+    today.totalWords = prev.totalWords + 1140;
+    // Keep the demo total: opening a note would count the two-note test vault instead.
+    sm.recalcTotals = async () => {};
+    app.workspace.trigger("better-better-word-count:stats");
+  }, id);
+  await sleep(500);
+
+  // A note with three charts, and the sidebar tab.
+  await cdp.call(() => app.workspace.openLinkText("Charts", "", false));
+  await cdp.call(() => {
+    const leaf = app.workspace.activeLeaf;
+    return leaf.setViewState({ type: "markdown", state: { ...leaf.getViewState().state, mode: "preview" } });
+  });
+  await cdp.call((pid) => app.plugins.plugins[pid].openSidebar(), id);
+  await waitFor(() => cdp.call(() => document.querySelectorAll("svg.bbwc-chart").length >= 5), { timeout: 10000, message: "charts" });
+  await sleep(1500);
+  await shot("charts-and-sidebar.png");
+
+  // The editor: section counts and the status bar, with an easy-tikz block left out.
+  await cdp.call(() => app.workspace.openLinkText("Extrema", "", false));
+  await cdp.call(() => {
+    const leaf = app.workspace.activeLeaf;
+    return leaf.setViewState({ type: "markdown", state: { ...leaf.getViewState().state, mode: "source", source: false } });
+  });
+  await sleep(500);
+  await cdp.call(() => {
+    const ed = app.workspace.activeEditor.editor;
+    ed.focus();
+    ed.setCursor({ line: ed.lastLine(), ch: 0 });
+  });
+  await sleep(1000);
+  await shot("editor.png");
+
+  // The settings, tab by tab.
+  await mountSettings(cdp, id);
+  const tabs = ["what-counts", "status-bar", "charts", "your-data"];
+  for (let i = 0; i < tabs.length; i++) {
+    await cdp.call((n) => document.querySelectorAll(".bbwc-shot-frame .bbwc-tab")[n].click(), i);
+    await sleep(500);
+    if (i === 0) {
+      await cdp.call(() => {
+        const row = Array.from(document.querySelectorAll(".bbwc-shot-frame .bbwc-rule")).find((r) => r.querySelector(".bbwc-rule-name").textContent === "Easy TikZ charts");
+        row.querySelector(".bbwc-rule-label").click();
+      });
+      await sleep(300);
+    }
+    await cdp.call(() => (document.querySelector(".bbwc-shot-frame .vertical-tab-content").scrollTop = 0));
+    await sleep(300);
+    await shot(`settings-${tabs[i]}.png`, ".bbwc-shot-frame .modal");
+    if (i === 0) {
+      await cdp.call(() => document.querySelectorAll(".bbwc-shot-frame .bbwc-rules-editor > .bbwc-card")[1].scrollIntoView({ block: "center" }));
+      await sleep(400);
+      await shot("try-your-rules.png", ".bbwc-shot-frame .bbwc-rules-editor > .bbwc-card:nth-child(2)");
+    }
+    if (i === 2) {
+      await cdp.call(() => document.querySelectorAll(".bbwc-shot-frame .bbwc-tab-body > .bbwc-card")[1].scrollIntoView({ block: "center" }));
+      await sleep(800);
+      await shot("sidebar-charts-settings.png", ".bbwc-shot-frame .bbwc-tab-body > .bbwc-card:nth-child(2)");
+    }
+  }
+  await cdp.call(() => document.querySelectorAll(".bbwc-shot-frame").forEach((e) => e.remove()));
+  console.log("README pictures: " + out);
+}
 
 // ------------------------------------------------------------ run
 const dirs = prepare();
@@ -175,6 +302,9 @@ try {
   const ev = (expr) => cdp.evaluate(expr);
   const statsBefore = sha(dirs.statsFile);
 
+  if (args.readme) {
+    await readmeShots(cdp, ID);
+  } else {
   await check("settings come from Better Word Count", async () => {
     if (!args.bwc) return "no Better Word Count given";
     const s = await ev(`${P}.settings`);
@@ -290,7 +420,9 @@ try {
       const tab = app.setting.pluginTabs.find((t) => t.id === id);
       tab.display();
       const rules = tab.containerEl.querySelectorAll(".bbwc-rule").length;
-      const result = tab.containerEl.querySelector(".bbwc-rule-result").textContent;
+      const result = tab.containerEl.querySelector(".bbwc-try-result").textContent;
+      const struck = tab.containerEl.querySelectorAll(".bbwc-try-preview .bbwc-cut").length;
+      if (!struck) throw new Error("the try box strikes nothing through");
       if (rules < 8) throw new Error("rules shown: " + rules);
       return `${rules} rules; ${result}`;
     }, ID);
@@ -300,13 +432,13 @@ try {
     const r = await cdp.call(async (id) => {
       const tab = app.setting.pluginTabs.find((t) => t.id === id);
       tab.display();
-      const rules = Array.from(tab.containerEl.querySelectorAll(".bbwc-rule"));
-      const tag = rules.find((el) => el.querySelector(".bbwc-rule-name").value === "Tag lines");
-      const adv = tag.querySelector(".bbwc-rule-adv input[type=checkbox]");
+      const find = () => Array.from(tab.containerEl.querySelectorAll(".bbwc-rule")).find((el) => el.querySelector(".bbwc-rule-name").textContent === "Tag lines");
+      find().querySelector(".bbwc-rule-label").click();
+      const adv = find().querySelector(".bbwc-rule-adv input[type=checkbox]");
       adv.checked = true;
       adv.dispatchEvent(new Event("change"));
-      const fresh = Array.from(tab.containerEl.querySelectorAll(".bbwc-rule")).find((el) => el.querySelector(".bbwc-rule-name").value === "Tag lines");
-      const input = fresh.querySelector(".bbwc-rule-row input");
+      const fresh = find();
+      const input = fresh.querySelector("input.bbwc-mono");
       input.value = "^(\\w+\\s?)+$";
       input.dispatchEvent(new Event("input"));
       const t0 = performance.now();
@@ -374,7 +506,7 @@ try {
       const warn = await cdp.call((id) => {
         const tab = app.setting.pluginTabs.find((t) => t.id === id);
         tab.display();
-        const box = Array.from(tab.containerEl.querySelectorAll(".bbwc-callout.mod-warning")).find((b) => /inside a plugin folder/.test(b.textContent));
+        const box = Array.from(tab.containerEl.querySelectorAll(".bbwc-callout.mod-warning")).find((b) => /(in|inside) a plugin folder/.test(b.textContent));
         return box ? box.querySelector("button").textContent : null;
       }, ID);
       assert(warn, "no warning in the settings");
@@ -388,7 +520,7 @@ try {
       const r = await cdp.call(async (id) => {
         const tab = app.setting.pluginTabs.find((t) => t.id === id);
         tab.display();
-        const box = Array.from(tab.containerEl.querySelectorAll(".bbwc-callout.mod-warning")).find((b) => /inside a plugin folder/.test(b.textContent));
+        const box = Array.from(tab.containerEl.querySelectorAll(".bbwc-callout.mod-warning")).find((b) => /(in|inside) a plugin folder/.test(b.textContent));
         box.querySelector("button").click();
         await new Promise((res) => setTimeout(res, 500));
         return app.plugins.plugins[id].settings.statsPath;
@@ -404,11 +536,11 @@ try {
       const r = await cdp.call(async (id) => {
         const tab = app.setting.pluginTabs.find((t) => t.id === id);
         tab.display();
-        const box = Array.from(tab.containerEl.querySelectorAll(".bbwc-callout.mod-warning")).find((b) => /inside a plugin folder/.test(b.textContent));
+        const box = Array.from(tab.containerEl.querySelectorAll(".bbwc-callout.mod-warning")).find((b) => /(in|inside) a plugin folder/.test(b.textContent));
         box.querySelector("button").click();
         await new Promise((res) => setTimeout(res, 600));
         tab.display();
-        const still = Array.from(tab.containerEl.querySelectorAll(".bbwc-callout.mod-warning")).some((b) => /inside a plugin folder/.test(b.textContent));
+        const still = Array.from(tab.containerEl.querySelectorAll(".bbwc-callout.mod-warning")).some((b) => /(in|inside) a plugin folder/.test(b.textContent));
         return { path: app.plugins.plugins[id].settings.statsPath, still };
       }, ID);
       assert(r.path === ".obsidian/vault-stats.json", "stats path after the move: " + r.path);
@@ -427,10 +559,78 @@ try {
     });
   }
 
+  await check("the first start put a Word stats tab in the right sidebar", async () => {
+    const r = await cdp.call((id) => {
+      const leaves = app.workspace.getLeavesOfType("bbwc-word-stats");
+      return { n: leaves.length, right: leaves.some((l) => l.getRoot() === app.workspace.rightSplit), placed: app.plugins.plugins[id].settings.sidebarPlaced };
+    }, ID);
+    assert(r.n >= 1 && r.right && r.placed, JSON.stringify(r));
+    return `${r.n} tab in the right sidebar`;
+  });
+
+  await check("settings: header, four tabs, links to the repo", async () => {
+    return cdp.call((id) => {
+      const tab = app.setting.pluginTabs.find((t) => t.id === id);
+      tab.display();
+      const tabs = Array.from(tab.containerEl.querySelectorAll(".bbwc-tab")).map((b) => b.textContent);
+      const links = Array.from(tab.containerEl.querySelectorAll(".bbwc-links a")).map((a) => a.getAttribute("href"));
+      if (tabs.length !== 4) throw new Error("tabs: " + tabs.join(", "));
+      if (!links.every((h) => h.startsWith("https://github.com/Saiki77/better-better-word-count"))) throw new Error("links: " + links.join(", "));
+      const out = [];
+      tab.containerEl.querySelectorAll(".bbwc-tab").forEach((b, i) => {
+        tab.containerEl.querySelectorAll(".bbwc-tab")[i].click();
+        out.push(tab.containerEl.querySelector(".bbwc-tab-body").children.length);
+      });
+      return `${tabs.join(" | ")}; ${links.length} links`;
+    }, ID);
+  });
+
   await check("command: Insert word chart", async () => {
     const has = await cdp.call((id) => !!app.commands.commands[id + ":insert-word-chart"] && !!app.commands.commands[id + ":open-word-stats"], ID);
     assert(has, "commands missing");
   });
+
+  if (args.settings) {
+    fs.mkdirSync(shots, { recursive: true });
+    // Obsidian's settings window does not open in a window driven over CDP, so the same frame
+    // (Obsidian's own classes) is built in the page and the plugin's tab is shown in it.
+    await cdp.call((id) => {
+      document.querySelectorAll(".bbwc-shot-frame").forEach((e) => e.remove());
+      const bg = document.body.createDiv({ cls: "modal-container mod-dim bbwc-shot-frame" });
+      bg.createDiv({ cls: "modal-bg" });
+      const modal = bg.createDiv({ cls: "modal mod-settings mod-sidebar-layout" });
+      const content = modal.createDiv({ cls: "modal-content vertical-tabs-container" });
+      const side = content.createDiv({ cls: "vertical-tab-header" });
+      side.createDiv({ cls: "vertical-tab-header-group-title", text: "Community plugins" });
+      side.createDiv({ cls: "vertical-tab-nav-item is-active", text: "Better Better Word Count" });
+      const holder = content.createDiv({ cls: "vertical-tab-content-container" });
+      const tab = app.setting.pluginTabs.find((t) => t.id === id);
+      holder.appendChild(tab.containerEl);
+      tab.display();
+    }, ID);
+    await sleep(900);
+    const tabs = await cdp.call(() => Array.from(document.querySelectorAll(".modal .bbwc-tab")).map((b) => b.textContent));
+    const pages = tabs.length ? tabs : ["page"];
+    for (let i = 0; i < pages.length; i++) {
+      if (tabs.length) {
+        await cdp.call((n) => document.querySelectorAll(".modal .bbwc-tab")[n].click(), i);
+        await sleep(500);
+      }
+      const height = await cdp.call(() => {
+        const el = document.querySelector(".modal .vertical-tab-content");
+        el.scrollTop = 0;
+        return [el.scrollHeight, el.clientHeight];
+      });
+      let part = 0;
+      for (let y = 0; y < height[0] && part < 6; y += height[1] - 40, part++) {
+        await cdp.call((top) => (document.querySelector(".modal .vertical-tab-content").scrollTop = top), y);
+        await sleep(250);
+        await cdp.screenshot(path.join(shots, `settings-${i + 1}-${pages[i].replace(/\W+/g, "-").toLowerCase()}-${part + 1}.png`));
+      }
+    }
+    await cdp.call(() => document.querySelectorAll(".bbwc-shot-frame").forEach((e) => e.remove()));
+    console.log(`Settings screenshots: ${shots}`);
+  }
 
   fs.mkdirSync(shots, { recursive: true });
   await cdp.call(() => app.setting && app.setting.close && app.setting.close());
@@ -440,6 +640,7 @@ try {
   await sleep(700);
   await cdp.screenshot(path.join(shots, "note-with-section-counts.png"));
   console.log(`\nScreenshots: ${shots}`);
+  }
 } catch (e) {
   fail("smoke run", e);
 } finally {

@@ -10,3 +10,7 @@ export const MATCH_HTML_COMMENT = new RegExp(
 );
 export const MATCH_COMMENT = new RegExp("%%[\\s\\S]*?(?!%%)[\\s\\S]+?%%", "g");
 export const MATCH_PARAGRAPH = new RegExp("\n([^\n]+)\n", "g");
+
+export const REPO_URL = "https://github.com/Saiki77/better-better-word-count";
+export const ISSUES_URL = `${REPO_URL}/issues`;
+export const DATA_SAFETY_URL = `${REPO_URL}#your-data-and-settings-stay`;

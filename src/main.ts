@@ -61,6 +61,7 @@ export default class BetterWordCount extends Plugin {
           15000
         );
       }
+      await this.placeSidebarOnce();
       this.refreshStatusBar();
     });
 
@@ -143,6 +144,22 @@ export default class BetterWordCount extends Plugin {
     (this.app.workspace as unknown as Events).trigger(NOTE_EVENT);
   }
 
+  /**
+   * The first start puts a "Word stats" tab in the right sidebar, next to the other tabs, without
+   * switching to it. Only once: a tab the user closes stays closed (the ribbon icon opens it again).
+   */
+  private async placeSidebarOnce(): Promise<void> {
+    if (this.settings.sidebarPlaced) return;
+    const ws = this.app.workspace;
+    if (!ws.getLeavesOfType(VIEW_TYPE_WORD_STATS).length) {
+      const leaf = ws.getRightLeaf(false);
+      if (!leaf) return;
+      await leaf.setViewState({ type: VIEW_TYPE_WORD_STATS, active: false });
+    }
+    this.settings.sidebarPlaced = true;
+    await this.saveSettings();
+  }
+
   async openSidebar(): Promise<void> {
     const ws = this.app.workspace;
     let leaf = ws.getLeavesOfType(VIEW_TYPE_WORD_STATS)[0];
@@ -155,7 +172,7 @@ export default class BetterWordCount extends Plugin {
     ws.revealLeaf(leaf);
   }
 
-  private redrawSidebar(): void {
+  redrawSidebar(): void {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_WORD_STATS)) {
       if (leaf.view instanceof WordStatsView) leaf.view.redraw();
     }

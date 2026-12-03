@@ -179,6 +179,8 @@ export default class StatsManager {
 
   private sumDaily(day: Day): void {
     const mod = Object.values(this.vaultStats?.modifiedFiles ?? {});
+    // No notes edited today in the file: keep the stored numbers (never lower Daily to 0 from nothing).
+    if (!mod.length) return;
     for (const k of COUNT_KEYS) {
       const sum = mod.reduce((s, f) => s + Math.max(0, (f[k]?.current ?? 0) - (f[k]?.initial ?? 0)), 0);
       (day as unknown as Record<string, number>)[k] = k === "pages" ? round1(sum) : sum;

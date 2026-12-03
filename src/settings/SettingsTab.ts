@@ -1,12 +1,24 @@
-import { App, Notice, PluginSettingTab, Setting, TextAreaComponent } from "obsidian";
+import { App, ButtonComponent, Notice, PluginSettingTab, setIcon, Setting, TextAreaComponent } from "obsidian";
 import type BetterWordCount from "src/main";
-import { addStatusBarSettings } from "./StatusBarSettings";
+import { StatusBarEditor } from "./StatusBarEditor";
 import { RulesEditor } from "./RulesEditor";
-import { CHART_EXAMPLES, CHART_HELP } from "src/charts/parse";
+import { CHART_EXAMPLES, CHART_HELP, CHART_TITLES, type ChartType } from "src/charts/parse";
+import { renderWordStats } from "src/charts/ChartBlock";
 import { safeStatsPath, statsInPluginFolder } from "src/stats/bwc";
+import { DATA_SAFETY_URL, ISSUES_URL, REPO_URL } from "src/constants";
+
+type Tab = "rules" | "statusbar" | "charts" | "data";
+const TABS: [Tab, string, string][] = [
+  ["rules", "What counts", "filter"],
+  ["statusbar", "Status bar", "panel-bottom"],
+  ["charts", "Charts", "bar-chart-2"],
+  ["data", "Your data", "database"],
+];
+const fmt = (n: number) => n.toLocaleString("en-US");
 
 export default class BetterWordCountSettingsTab extends PluginSettingTab {
   private plugin: BetterWordCount;
+  private tab: Tab = "rules";
 
   constructor(app: App, plugin: BetterWordCount) {
     super(app, plugin);
@@ -15,95 +27,100 @@ export default class BetterWordCountSettingsTab extends PluginSettingTab {
 
   display(): void {
     const { containerEl } = this;
-    const s = this.plugin.settings;
     containerEl.empty();
+    containerEl.addClass("bbwc-settings");
+    this.header(containerEl);
 
-    if (this.plugin.bwcIsOn()) {
-      containerEl.createDiv({
-        cls: "bbwc-callout mod-warning",
-        text: "Better Word Count is turned on. Both plugins use the same stats file, so this plugin only reads it. Turn Better Word Count off in Community plugins; your history stays.",
+    const nav = containerEl.createDiv({ cls: "bbwc-tabs", attr: { role: "tablist" } });
+    const body = containerEl.createDiv({ cls: "bbwc-tab-body", attr: { role: "tabpanel" } });
+    for (const [id, label, icon] of TABS) {
+      const b = nav.createEl("button", { cls: "bbwc-tab", attr: { role: "tab", "aria-selected": String(id === this.tab) } });
+      setIcon(b.createSpan({ cls: "bbwc-tab-icon" }), icon);
+      b.appendText(label);
+      b.addEventListener("click", () => {
+        this.tab = id;
+        this.display();
       });
     }
-    if (statsInPluginFolder(this.app, s.statsPath)) {
+    if (this.tab === "rules") this.rulesTab(body);
+    else if (this.tab === "statusbar") this.statusBarTab(body);
+    else if (this.tab === "charts") this.chartsTab(body);
+    else this.dataTab(body);
+  }
+
+  /** Name, links, the state of the stats and anything that needs attention. */
+  private header(el: HTMLElement): void {
+    const s = this.plugin.settings;
+    const stats = this.plugin.statsManager;
+    const card = el.createDiv({ cls: "bbwc-header" });
+    const top = card.createDiv({ cls: "bbwc-header-top" });
+    const title = top.createDiv();
+    title.createDiv({ cls: "bbwc-header-name", text: "Better Better Word Count" });
+    title.createDiv({ cls: "bbwc-card-desc", text: `Version ${this.plugin.manifest.version}. A fork of Better Word Count that keeps its stats and settings.` });
+    const links = top.createDiv({ cls: "bbwc-links" });
+    const link = (text: string, href: string, icon: string) => {
+      const a = links.createEl("a", { href, cls: "bbwc-link" });
+      setIcon(a.createSpan({ cls: "bbwc-link-icon" }), icon);
+      a.appendText(text);
+    };
+    link("GitHub", REPO_URL, "github");
+    link("Report a problem", ISSUES_URL, "bug");
+    link("How your data stays safe", DATA_SAFETY_URL, "shield-check");
+
+    const facts = card.createDiv({ cls: "bbwc-facts" });
+    const fact = (value: string, label: string) => {
+      const f = facts.createDiv({ cls: "bbwc-fact" });
+      f.createEl("b", { text: value });
+      f.createSpan({ text: label });
+    };
+    let state: [string, string];
+    if (!s.collectStats) state = ["is-off", "Stats are off"];
+    else if (!stats || !stats.vaultStats) state = ["is-off", "Stats are loading"];
+    else if (stats.readOnly) state = ["is-warn", "Read only: Better Word Count is on"];
+    else state = ["is-ok", "Saving your stats"];
+    const chip = facts.createDiv({ cls: `bbwc-state ${state[0]}` });
+    chip.createSpan({ cls: "bbwc-state-dot" });
+    chip.appendText(state[1]);
+    if (stats?.vaultStats) {
+      const days = stats.series();
+      fact(fmt(days.length), days.length ? `days since ${days[0][0]}` : "days");
+      fact(fmt(stats.getDaily("words")), "words today");
+      fact(fmt(stats.getTotal("words")), "words in the vault");
+    }
+
+    if (this.plugin.bwcIsOn()) {
+      this.callout(card, "warn", "Better Word Count is on. Both plugins use the same stats file, so this plugin only reads it. Turn Better Word Count off in Community plugins. Your history stays.");
+    }
+    if (s.collectStats && statsInPluginFolder(this.app, s.statsPath)) {
       const safe = safeStatsPath(this.app);
-      const box = containerEl.createDiv({ cls: "bbwc-callout mod-warning" });
-      box.createDiv({
-        text: `Your stats file (${s.statsPath}) is inside a plugin folder. When that plugin is uninstalled, Obsidian deletes its folder, and your stats history with it. Move the file to ${safe}.`,
-      });
-      const button = box.createEl("button", { cls: "mod-cta bbwc-callout-button", text: `Move to ${safe}` });
-      button.addEventListener("click", async () => {
-        const error = this.plugin.statsManager ? await this.plugin.statsManager.moveTo(safe) : "Turn on \u201cCollect statistics\u201d first.";
+      const box = this.callout(card, "warn", `Your stats file (${s.statsPath}) is in a plugin folder. When that plugin is uninstalled, Obsidian deletes the folder and your history with it.`);
+      new ButtonComponent(box).setButtonText(`Move it to ${safe}`).setCta().onClick(async () => {
+        const error = stats ? await stats.moveTo(safe) : "Turn on “Collect statistics” first.";
         new Notice(error ?? `Stats file copied to ${safe}. This plugin uses it from now on. The old file stays until you remove it.`, 10000);
         this.display();
       });
     }
-    const days = this.plugin.statsManager ? this.plugin.statsManager.series().length : 0;
-    if (s.importedFromBwc || days) {
-      containerEl.createDiv({
-        cls: "bbwc-callout",
-        text:
-          (s.importedFromBwc ? "Your settings came from Better Word Count. " : "") +
-          `Stats file: ${s.statsPath}${days ? `, ${days.toLocaleString("en-US")} days of history` : ""}.` +
-          (s.backupDone ? " A backup from before this plugin's first write is next to it (.before-bbwc.json)." : ""),
-      });
-    }
+  }
 
-    new Setting(containerEl).setName("What counts").setHeading();
-    containerEl.createEl("p", {
-      cls: "setting-item-description",
-      text: "Each rule leaves out a part of your notes: from the status bar, the section counts, Daily, Total and folder counts. Type the text a part begins and ends with. The plugin builds the pattern for you.",
-    });
-    new RulesEditor(this.plugin, containerEl);
+  private callout(el: HTMLElement, kind: "warn" | "info", text: string): HTMLElement {
+    const box = el.createDiv({ cls: `bbwc-callout ${kind === "warn" ? "mod-warning" : ""}` });
+    setIcon(box.createSpan({ cls: "bbwc-callout-icon" }), kind === "warn" ? "alert-triangle" : "info");
+    const body = box.createDiv({ cls: "bbwc-callout-body" });
+    body.createDiv({ text });
+    return body;
+  }
 
-    new Setting(containerEl).setName("Writing charts").setHeading();
-    containerEl.createEl("p", {
-      cls: "setting-item-description",
-      text: `Put a chart in any note with a word-stats code block, or with the command “Insert word chart”. Write what you want in plain words, for example “${CHART_EXAMPLES.bars.split("\n").join(", ")}”. ${CHART_HELP}`,
-    });
-    const list = containerEl.createDiv({ cls: "bbwc-chart-list" });
-    const drawList = () => {
-      list.empty();
-      s.sidebarCharts.forEach((src, i) => {
-        new Setting(list)
-          .setName(`Sidebar chart ${i + 1}`)
-          .addTextArea((t: TextAreaComponent) => {
-            t.setValue(src).onChange(async (v) => {
-              s.sidebarCharts[i] = v;
-              await this.plugin.saveSettings();
-            });
-            t.inputEl.rows = 3;
-            t.inputEl.addClass("bbwc-mono");
-          })
-          .addExtraButton((b) =>
-            b.setIcon("trash").setTooltip("Remove from the sidebar").onClick(async () => {
-              await this.plugin.removeSidebarChart(i);
-              drawList();
-            })
-          );
-      });
-      new Setting(list).setDesc("The sidebar shows these charts under today's numbers.").addButton((b) =>
-        b.setButtonText("Add sidebar chart").onClick(async () => {
-          s.sidebarCharts.push(CHART_EXAMPLES.calendar);
-          await this.plugin.saveSettings();
-          drawList();
-        })
-      );
-    };
-    drawList();
+  private rulesTab(el: HTMLElement): void {
+    new RulesEditor(this.plugin, el);
+  }
 
-    new Setting(containerEl).setName("Statistics").setHeading();
-    new Setting(containerEl)
-      .setName("Collect statistics")
-      .setDesc("Reload Obsidian after a change. Counts what you write each day, for Daily, Total and the charts.")
-      .addToggle((t) =>
-        t.setValue(s.collectStats).onChange(async (v) => {
-          s.collectStats = v;
-          await this.plugin.saveSettings();
-        })
-      );
-    new Setting(containerEl)
+  private statusBarTab(el: HTMLElement): void {
+    const s = this.plugin.settings;
+    new StatusBarEditor(this.plugin, el);
+    const card = el.createDiv({ cls: "bbwc-plain" });
+    new Setting(card)
       .setName("Section word counts")
-      .setDesc("Show the words of each section next to its heading.")
+      .setDesc("Show the words of each section next to its heading in the editor.")
       .addToggle((t) =>
         t.setValue(s.displaySectionCounts).onChange(async (v) => {
           s.displaySectionCounts = v;
@@ -111,9 +128,9 @@ export default class BetterWordCountSettingsTab extends PluginSettingTab {
           await this.plugin.saveSettings();
         })
       );
-    new Setting(containerEl)
+    new Setting(card)
       .setName("Words per page")
-      .setDesc("How many words count as one page.")
+      .setDesc("How many words count as one page, for the page counts.")
       .addText((t) => {
         t.inputEl.type = "number";
         t.setPlaceholder("300")
@@ -121,21 +138,117 @@ export default class BetterWordCountSettingsTab extends PluginSettingTab {
           .onChange(async (v) => {
             s.pageWords = parseInt(v) || 300;
             await this.plugin.saveSettings();
+            this.plugin.refreshStatusBar();
           });
       });
-    new Setting(containerEl)
+  }
+
+  private chartsTab(el: HTMLElement): void {
+    const s = this.plugin.settings;
+    const how = el.createDiv({ cls: "bbwc-card" });
+    const hh = how.createDiv({ cls: "bbwc-card-head" });
+    hh.createDiv({ cls: "bbwc-card-title", text: "A chart in a note" });
+    hh.createDiv({ cls: "bbwc-card-desc", text: "Run the command “Insert word chart”, or write a word-stats code block in plain words:" });
+    how.createEl("pre", { cls: "bbwc-code", text: "```word-stats\n" + CHART_EXAMPLES.bars + "\n```" });
+    const table = how.createEl("table", { cls: "bbwc-table" });
+    const head = table.createEl("tr");
+    ["Chart", "First line", "Shows"].forEach((h) => head.createEl("th", { text: h }));
+    const rows: [ChartType, string][] = [
+      ["calendar", "One square per day, darker on days with more words"],
+      ["total", "The words in your vault on each day"],
+      ["bars", "The words you wrote on each day, with an optional goal"],
+    ];
+    for (const [type, what] of rows) {
+      const tr = table.createEl("tr");
+      tr.createEl("td", { text: CHART_TITLES[type] });
+      tr.createEl("td").createEl("code", { text: CHART_EXAMPLES[type].split("\n")[0] });
+      tr.createEl("td", { text: what });
+    }
+    how.createDiv({ cls: "bbwc-card-desc", text: CHART_HELP });
+
+    const side = el.createDiv({ cls: "bbwc-card" });
+    const sh = side.createDiv({ cls: "bbwc-card-head bbwc-card-head-row" });
+    const st = sh.createDiv();
+    st.createDiv({ cls: "bbwc-card-title", text: "Sidebar charts" });
+    st.createDiv({ cls: "bbwc-card-desc", text: "The “Word stats” tab in the right sidebar shows today's numbers and these charts." });
+    new ButtonComponent(sh).setButtonText("Open the sidebar tab").onClick(() => this.plugin.openSidebar());
+    const list = side.createDiv({ cls: "bbwc-chart-list" });
+    s.sidebarCharts.forEach((src, i) => {
+      const item = list.createDiv({ cls: "bbwc-chart-item" });
+      const left = item.createDiv({ cls: "bbwc-chart-edit" });
+      const preview = item.createDiv({ cls: "bbwc-chart-preview" });
+      const draw = () => renderWordStats(preview, s.sidebarCharts[i], this.plugin, 300, true);
+      const area = new TextAreaComponent(left).setValue(src).onChange(async (v) => {
+        s.sidebarCharts[i] = v;
+        draw();
+        await this.plugin.saveSettings();
+        this.plugin.redrawSidebar();
+      });
+      area.inputEl.rows = 3;
+      area.inputEl.addClass("bbwc-mono");
+      area.inputEl.setAttribute("aria-label", `Sidebar chart ${i + 1}`);
+      const buttons = left.createDiv({ cls: "bbwc-actions" });
+      new ButtonComponent(buttons).setIcon("trash").setTooltip("Remove from the sidebar").onClick(async () => {
+        await this.plugin.removeSidebarChart(i);
+        this.display();
+      });
+      draw();
+    });
+    const add = side.createDiv({ cls: "bbwc-actions" });
+    add.createSpan({ cls: "bbwc-card-desc", text: "Add:" });
+    (Object.keys(CHART_TITLES) as ChartType[]).forEach((type) =>
+      new ButtonComponent(add).setButtonText(CHART_TITLES[type]).onClick(async () => {
+        s.sidebarCharts.push(CHART_EXAMPLES[type]);
+        await this.plugin.saveSettings();
+        this.plugin.redrawSidebar();
+        this.display();
+      })
+    );
+  }
+
+  private dataTab(el: HTMLElement): void {
+    const s = this.plugin.settings;
+    const stats = this.plugin.statsManager;
+    const card = el.createDiv({ cls: "bbwc-card" });
+    const head = card.createDiv({ cls: "bbwc-card-head" });
+    head.createDiv({ cls: "bbwc-card-title", text: "How your history stays" });
+    const ul = card.createEl("ul", { cls: "bbwc-steps" });
+    const item = (ok: boolean, text: string) => {
+      const li = ul.createEl("li", { cls: ok ? "is-ok" : "is-todo" });
+      setIcon(li.createSpan({ cls: "bbwc-step-icon" }), ok ? "check-circle-2" : "circle");
+      li.createSpan({ text });
+    };
+    item(s.importedFromBwc, s.importedFromBwc ? "Your settings came from Better Word Count at the first start." : "No Better Word Count settings were found at the first start.");
+    item(true, `The stats file is used in place, with the same fields: ${s.statsPath}. Better Word Count can read it again at any time.`);
+    item(s.backupDone, s.backupDone ? "A backup from before this plugin's first write is next to it (.before-bbwc.json)." : "Before its first write, this plugin makes one backup (.before-bbwc.json).");
+    item(!this.plugin.bwcIsOn(), this.plugin.bwcIsOn() ? "Better Word Count is on, so this plugin only reads the stats. Turn it off to switch." : "Better Word Count is off: this plugin is the only one that writes the stats.");
+    item(true, "When the rules change, today's start values are counted again, so Daily does not jump.");
+    if (stats?.vaultStats) {
+      const days = stats.series();
+      card.createDiv({ cls: "bbwc-card-desc", text: `${fmt(days.length)} days of history${days.length ? `, from ${days[0][0]} to ${days[days.length - 1][0]}` : ""}.` });
+    }
+
+    const opts = el.createDiv({ cls: "bbwc-plain" });
+    new Setting(opts)
+      .setName("Collect statistics")
+      .setDesc("Count what you write each day, for Daily, Total and the charts. Reload Obsidian after a change.")
+      .addToggle((t) =>
+        t.setValue(s.collectStats).onChange(async (v) => {
+          s.collectStats = v;
+          await this.plugin.saveSettings();
+        })
+      );
+    new Setting(opts)
       .setName("Stats file")
-      .setDesc("Reload Obsidian after a change. The same file as Better Word Count, so your history stays.")
+      .setDesc("The file with your history. Keep the path of Better Word Count, so both plugins use the same file. Reload Obsidian after a change.")
       .addText((t) =>
         t
           .setPlaceholder(".obsidian/vault-stats.json")
           .setValue(s.statsPath)
           .onChange(async (v) => {
-            s.statsPath = v || `${this.app.vault.configDir}/vault-stats.json`;
+            s.statsPath = v || safeStatsPath(this.app);
             await this.plugin.saveSettings();
           })
       );
-
-    addStatusBarSettings(this.plugin, containerEl);
   }
 }

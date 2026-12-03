@@ -1,4 +1,4 @@
-import { debounce, DropdownComponent, ExtraButtonComponent, TextComponent, ToggleComponent } from "obsidian";
+import { debounce, DropdownComponent, ExtraButtonComponent, Menu, setIcon, TextComponent, ToggleComponent } from "obsidian";
 import type BetterWordCount from "src/main";
 import { Counter } from "src/rules/Counter";
 import { endNeedsText, engineFor, regexOf } from "src/rules/engine";
@@ -23,14 +23,14 @@ const LINE_MODES: Record<string, string> = {
   exactly: "are exactly",
   tags: "hold only #tags",
 };
-const NEW_KINDS: Record<string, string> = {
-  code: "Code block",
-  section: "Section (start line to end line)",
-  lines: "Lines",
-  between: "Text between two marks",
-  words: "Words and phrases",
-  frontmatter: "Front matter",
-};
+const NEW_KINDS: [RuleKind, string, string][] = [
+  ["code", "Code block", "code"],
+  ["section", "Section (start line to end line)", "rows-3"],
+  ["lines", "Lines", "list"],
+  ["between", "Text between two marks", "brackets"],
+  ["words", "Words and phrases", "whole-word"],
+  ["frontmatter", "Front matter", "file-text"],
+];
 
 export const SAMPLE_NOTE = [
   "---",
@@ -52,45 +52,95 @@ export const SAMPLE_NOTE = [
   "#analysis #exam",
 ].join("\n");
 
-/** The rules part of the settings: plain fields, an optional regex, and a box to try the rules. */
+const q = (s: string | undefined) => `“${String(s ?? "").trim()}”`;
+
+/** A rule in one short line, for the collapsed row. */
+export function summarize(rule: Rule): string {
+  if (rule.advanced && rule.kind !== "code") {
+    const rx = rule.rx ?? {};
+    return rule.kind === "section" ? `Own regex: from /${rx.start ?? ""}/ to /${rx.end ?? ""}/` : `Own regex: /${rx.pattern ?? ""}/${rx.flags ?? ""}`;
+  }
+  switch (rule.kind) {
+    case "code":
+      return rule.every ? "Every code block" : `Code blocks: ${String(rule.langs ?? "").trim() || "(no language yet)"}`;
+    case "section": {
+      const end = rule.endMode ?? "empty";
+      const endText = endNeedsText(end) ? `${END_MODES[end]} ${q(rule.end)}` : END_MODES[end];
+      return `From a line that ${START_MODES[rule.startMode ?? "begins"]} ${q(rule.start)} to ${endText}`;
+    }
+    case "lines":
+      return rule.mode === "tags" ? "Lines that hold only #tags" : `Lines that ${LINE_MODES[rule.mode ?? "contains"]} ${q(rule.text)}`;
+    case "between":
+      return `From ${q(rule.from)} to ${q(rule.to)}${rule.across ? ", also across lines" : ""}`;
+    case "words":
+      return `Words: ${String(rule.words ?? "").trim() || "(none yet)"}`;
+    case "frontmatter":
+      return "The properties block at the top of a note";
+  }
+  return "";
+}
+
+/** The rules tab: compact rows that open on click, "Add rule", and a box to try the rules. */
 export class RulesEditor {
   private plugin: BetterWordCount;
   private listEl: HTMLElement;
   private resultEl: HTMLElement;
+  private previewEl: HTMLElement;
   private sample = SAMPLE_NOTE;
-  private removed = new Map<string, number>();
+  private open = new Set<string>();
   private saveSoon = debounce(() => this.plugin.applyRules(), 600, true);
   private checks = new Map<string, number>();
 
   constructor(plugin: BetterWordCount, container: HTMLElement) {
     this.plugin = plugin;
     const root = container.createDiv({ cls: "bbwc-rules-editor" });
-    this.listEl = root.createDiv({ cls: "bbwc-rules" });
 
-    const add = root.createDiv({ cls: "bbwc-rule-add" });
-    const kind = new DropdownComponent(add);
-    for (const k in NEW_KINDS) kind.addOption(k, NEW_KINDS[k]);
-    const addButton = add.createEl("button", { cls: "mod-cta", text: "Add rule" });
-    addButton.addEventListener("click", () => {
-      const rule = exampleRule(kind.getValue() as RuleKind);
-      this.plugin.settings.rules.push(rule);
-      this.renderList();
-      this.changed(rule);
-    });
+    const card = root.createDiv({ cls: "bbwc-card" });
+    const head = card.createDiv({ cls: "bbwc-card-head bbwc-card-head-row" });
+    const titles = head.createDiv();
+    titles.createDiv({ cls: "bbwc-card-title", text: "Rules" });
+    titles.createDiv({ cls: "bbwc-card-desc", text: "Each rule leaves out a part of your notes. Click a rule to change it." });
+    const add = head.createEl("button", { cls: "mod-cta" });
+    setIcon(add.createSpan({ cls: "bbwc-button-icon" }), "plus");
+    add.appendText("Add rule");
+    add.addEventListener("click", (e) => this.addMenu(e));
+    this.listEl = card.createDiv({ cls: "bbwc-rules" });
 
-    const test = root.createDiv({ cls: "bbwc-rule-test" });
-    test.createEl("div", { cls: "setting-item-name", text: "Try your rules" });
-    test.createEl("div", { cls: "setting-item-description", text: "Paste a note here. The rules leave out what is shown under each rule." });
-    const area = test.createEl("textarea", { cls: "bbwc-rule-sample", attr: { rows: "8", spellcheck: "false", "aria-label": "Test note" } });
+    const test = root.createDiv({ cls: "bbwc-card" });
+    const th = test.createDiv({ cls: "bbwc-card-head" });
+    th.createDiv({ cls: "bbwc-card-title", text: "Try your rules" });
+    th.createDiv({ cls: "bbwc-card-desc", text: "Paste a note on the left. On the right, the parts that the rules leave out are struck through." });
+    const grid = test.createDiv({ cls: "bbwc-try" });
+    const area = grid.createEl("textarea", { cls: "bbwc-try-input", attr: { spellcheck: "false", "aria-label": "Test note" } });
     area.value = this.sample;
+    this.previewEl = grid.createDiv({ cls: "bbwc-try-preview", attr: { "aria-label": "What counts" } });
     area.addEventListener("input", () => {
       this.sample = area.value;
       this.updateTest();
     });
-    this.resultEl = test.createDiv({ cls: "bbwc-rule-result" });
+    this.resultEl = test.createDiv({ cls: "bbwc-try-result" });
 
     this.renderList();
     this.updateTest();
+  }
+
+  private addMenu(e: MouseEvent): void {
+    const menu = new Menu();
+    for (const [kind, label, icon] of NEW_KINDS) {
+      menu.addItem((item) =>
+        item.setTitle(label).setIcon(icon).onClick(() => this.addRule(kind))
+      );
+    }
+    menu.showAtMouseEvent(e);
+  }
+
+  /** Adds a rule of this kind, filled with an example, and opens it. */
+  addRule(kind: RuleKind): void {
+    const rule = exampleRule(kind);
+    this.plugin.settings.rules.push(rule);
+    this.open.add(rule.id);
+    this.renderList();
+    this.changed(rule);
   }
 
   private renderList(): void {
@@ -100,35 +150,64 @@ export class RulesEditor {
 
   private renderRule(rule: Rule, el: HTMLElement): void {
     el.empty();
+    const isOpen = this.open.has(rule.id);
     el.toggleClass("is-off", !rule.on);
+    el.toggleClass("is-open", isOpen);
+    el.setAttribute("data-rule", rule.id);
+
     const top = el.createDiv({ cls: "bbwc-rule-top" });
-    new ToggleComponent(top).setValue(rule.on).setTooltip("Use this rule").onChange((v) => {
+    const toggle = new ToggleComponent(top).setValue(rule.on).setTooltip(rule.on ? "Turn off" : "Turn on");
+    toggle.onChange((v) => {
       rule.on = v;
       el.toggleClass("is-off", !v);
       this.changed(rule);
     });
-    const name = new TextComponent(top).setValue(rule.name).setPlaceholder("Rule name").onChange((v) => {
-      rule.name = v;
-      this.saveSoon();
+    const label = top.createDiv({ cls: "bbwc-rule-label", attr: { role: "button", tabindex: "0", "aria-expanded": String(isOpen) } });
+    label.createDiv({ cls: "bbwc-rule-name", text: rule.name || "Rule without a name" });
+    label.createDiv({ cls: "bbwc-rule-summary", attr: { "data-summary": rule.id }, text: summarize(rule) });
+    const flip = () => {
+      if (this.open.has(rule.id)) this.open.delete(rule.id);
+      else this.open.add(rule.id);
+      this.renderRule(rule, el);
+      this.updateTest();
+    };
+    label.addEventListener("click", flip);
+    label.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        flip();
+      }
     });
-    name.inputEl.addClass("bbwc-rule-name");
     top.createSpan({ cls: "bbwc-rule-kind", text: KIND_LABEL[rule.kind] });
-    top.createSpan({ cls: "bbwc-rule-removed", attr: { "data-rule": rule.id } });
+    top.createSpan({ cls: "bbwc-rule-removed", attr: { "data-removed": rule.id } });
+    const chevron = new ExtraButtonComponent(top).setIcon(isOpen ? "chevron-up" : "chevron-down").setTooltip(isOpen ? "Close" : "Change").onClick(flip);
+    chevron.extraSettingsEl.addClass("bbwc-rule-chevron");
     new ExtraButtonComponent(top).setIcon("trash").setTooltip("Delete rule").onClick(() => {
       this.plugin.settings.rules = this.plugin.settings.rules.filter((r) => r !== rule);
       el.remove();
       this.changed(null);
     });
+    el.createDiv({ cls: "bbwc-rule-msg", attr: { "data-msg": rule.id } });
 
+    if (isOpen) this.renderFields(rule, el);
+    this.paintMessage(rule);
+  }
+
+  private renderFields(rule: Rule, el: HTMLElement): void {
     const rows = el.createDiv({ cls: "bbwc-rule-rows" });
     const row = (lead: string) => {
       const r = rows.createDiv({ cls: "bbwc-rule-row" });
-      if (lead) r.createSpan({ cls: "bbwc-rule-lead", text: lead });
+      r.createSpan({ cls: "bbwc-rule-lead", text: lead });
       return r;
+    };
+    const summary = () => {
+      const s = this.listEl.querySelector<HTMLElement>(`[data-summary="${rule.id}"]`);
+      s?.setText(summarize(rule));
     };
     const text = (parent: HTMLElement, key: keyof Rule, placeholder: string, short = false) => {
       const t = new TextComponent(parent).setValue(String(rule[key] ?? "")).setPlaceholder(placeholder).onChange((v) => {
         (rule as unknown as Record<string, unknown>)[key] = v;
+        summary();
         this.changed(rule);
       });
       t.inputEl.addClass(short ? "bbwc-input-short" : "bbwc-input");
@@ -142,17 +221,25 @@ export class RulesEditor {
         this.renderRule(rule, el);
         this.changed(rule);
       });
-    const check = (parent: HTMLElement, key: keyof Rule, label: string, rerender = false) => {
+    const check = (parent: HTMLElement, key: keyof Rule, label: string) => {
       const lab = parent.createEl("label", { cls: "bbwc-rule-check" });
       const box = lab.createEl("input", { type: "checkbox" });
       box.checked = !!rule[key];
       lab.appendText(" " + label);
       box.addEventListener("change", () => {
         (rule as unknown as Record<string, unknown>)[key] = box.checked;
-        if (rerender) this.renderRule(rule, el);
+        this.renderRule(rule, el);
         this.changed(rule);
       });
     };
+
+    const nameRow = row("Name");
+    const name = new TextComponent(nameRow).setValue(rule.name).setPlaceholder("Rule name").onChange((v) => {
+      rule.name = v;
+      el.querySelector(".bbwc-rule-name")?.setText(v || "Rule without a name");
+      this.saveSoon();
+    });
+    name.inputEl.addClass("bbwc-input");
 
     if (rule.advanced && rule.kind !== "code") {
       rule.rx = rule.rx ?? {};
@@ -160,6 +247,7 @@ export class RulesEditor {
       const regexInput = (parent: HTMLElement, key: "start" | "end" | "pattern" | "flags", placeholder: string, short = false) => {
         const t = new TextComponent(parent).setValue(rx[key] ?? "").setPlaceholder(placeholder).onChange((v) => {
           rx[key] = v;
+          summary();
           this.changed(rule);
         });
         t.inputEl.addClass(short ? "bbwc-input-short" : "bbwc-input");
@@ -177,8 +265,9 @@ export class RulesEditor {
     } else {
       switch (rule.kind) {
         case "code": {
-          text(row("Languages"), "langs", "easy-tikz, mermaid");
-          check(row(""), "every", "Every code block");
+          const r = row("Languages");
+          if (!rule.every) text(r, "langs", "easy-tikz, mermaid");
+          check(rule.every ? r : row(""), "every", "Every code block");
           break;
         }
         case "section": {
@@ -191,7 +280,7 @@ export class RulesEditor {
           break;
         }
         case "lines": {
-          const r = row("Leave out lines that");
+          const r = row("Lines that");
           select(r, "mode", LINE_MODES, "contains");
           if (rule.mode !== "tags") text(r, "text", "TODO");
           break;
@@ -205,23 +294,22 @@ export class RulesEditor {
           break;
         }
         case "words": {
-          text(row("Leave out"), "words", "e.g., i.e., etc.");
+          text(row("Words"), "words", "e.g., i.e., etc.");
           rows.createDiv({ cls: "bbwc-rule-note", text: "Commas between the words. Upper and lower case are the same." });
           break;
         }
         case "frontmatter":
-          rows.createDiv({ cls: "bbwc-rule-note", text: "The properties block at the top of a note." });
+          rows.createDiv({ cls: "bbwc-rule-note", text: "Nothing to fill in: the rule finds the properties block at the top of a note." });
           break;
       }
     }
 
-    el.createDiv({ cls: "bbwc-rule-msg", attr: { "data-msg": rule.id } });
     if (rule.kind !== "code") {
-      const adv = el.createDiv({ cls: "bbwc-rule-adv" });
+      const adv = rows.createDiv({ cls: "bbwc-rule-adv" });
       const lab = adv.createEl("label", { cls: "bbwc-rule-check" });
       const box = lab.createEl("input", { type: "checkbox" });
       box.checked = !!rule.advanced;
-      lab.appendText(" Write my own regex");
+      lab.appendText(" Write my own regex (for experts)");
       box.addEventListener("change", () => {
         rule.advanced = box.checked;
         if (rule.advanced && !rule.rx?.pattern && !rule.rx?.start) rule.rx = regexOf(rule);
@@ -229,7 +317,6 @@ export class RulesEditor {
         this.changed(rule);
       });
     }
-    this.paintMessage(rule);
   }
 
   private paintMessage(rule: Rule): void {
@@ -259,13 +346,9 @@ export class RulesEditor {
           this.checks.delete(rule.id);
           rule.paused = res.status !== "ok";
           this.paintMessage(rule);
-          if (res.status === "unavailable") {
-            const msg = this.listEl.querySelector<HTMLElement>(`[data-msg="${rule.id}"]`);
-            msg?.setText("This device cannot test a regex safely, so this rule stays off. Plain rules work everywhere.");
-          } else if (res.status === "error") {
-            const msg = this.listEl.querySelector<HTMLElement>(`[data-msg="${rule.id}"]`);
-            msg?.setText("This regex failed: " + res.error);
-          }
+          const msg = this.listEl.querySelector<HTMLElement>(`[data-msg="${rule.id}"]`);
+          if (res.status === "unavailable") msg?.setText("This device cannot test a regex safely, so this rule stays off. Plain rules work everywhere.");
+          else if (res.status === "error") msg?.setText("This regex failed: " + res.error);
           this.updateTest();
           this.saveSoon();
         });
@@ -282,13 +365,30 @@ export class RulesEditor {
     const counter = new Counter(this.plugin.settings.rules);
     const raw = getWordCount(this.sample);
     const kept = counter.words(this.sample);
-    this.removed = counter.perRule(this.sample);
-    this.resultEl.setText(`${kept.toLocaleString("en-US")} words count, ${(raw - kept).toLocaleString("en-US")} are left out (${raw.toLocaleString("en-US")} with no rules).`);
-    this.listEl.querySelectorAll<HTMLElement>(".bbwc-rule-removed").forEach((span) => {
-      const id = span.getAttribute("data-rule") ?? "";
+    const removed = counter.perRule(this.sample);
+    const fmt = (n: number) => n.toLocaleString("en-US");
+    this.resultEl.empty();
+    this.resultEl.createEl("b", { text: fmt(kept) });
+    this.resultEl.appendText(` words count, ${fmt(raw - kept)} are left out (${fmt(raw)} with no rules).`);
+    this.listEl.querySelectorAll<HTMLElement>("[data-removed]").forEach((span) => {
+      const id = span.getAttribute("data-removed") ?? "";
       const rule = this.plugin.settings.rules.find((r) => r.id === id);
-      const n = this.removed.get(id);
-      span.setText(rule?.on && n !== undefined ? `−${n.toLocaleString("en-US")} words` : rule?.on && !counter.problems.has(id) ? "0 words" : "");
+      const n = removed.get(id);
+      span.setText(rule?.on && !counter.problems.has(id) ? (n ? `−${fmt(n)} words` : "0 words") : "");
     });
+    // What counts: the sample with the left-out parts struck through.
+    this.previewEl.empty();
+    const ranges = counter.ranges(this.sample);
+    let pos = 0;
+    const plain = (s: string) => {
+      if (s) this.previewEl.appendText(s);
+    };
+    for (const [a, b, id] of ranges) {
+      plain(this.sample.slice(pos, a));
+      const rule = this.plugin.settings.rules.find((r) => r.id === id);
+      this.previewEl.createSpan({ cls: "bbwc-cut", text: this.sample.slice(a, b), attr: { title: `Left out by: ${rule?.name ?? ""}` } });
+      pos = b;
+    }
+    plain(this.sample.slice(pos));
   }
 }

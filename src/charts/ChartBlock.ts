@@ -28,7 +28,7 @@ export function renderWordStats(container: HTMLElement, src: string, plugin: Bet
   if (!caption && !spec.bad.length) return spec;
   let text = caption ? describe(spec) + "." : "";
   if (spec.bad.length) text += ` Not understood: “${spec.bad[0]}”. Try “last 3 months”, “this year”, “since 2025” or “goal 500”.`;
-  if (skipped && caption) text += ` ${skipped} days with a total below 1,000 words are not shown.`;
+  if (skipped && caption) text += skipped === 1 ? " 1 day with a total below 1,000 words is not shown." : ` ${skipped} days with a total below 1,000 words are not shown.`;
   container.createEl("p", { cls: spec.bad.length ? "bbwc-chart-caption mod-warning" : "bbwc-chart-caption", text: text.trim() });
   return spec;
 }

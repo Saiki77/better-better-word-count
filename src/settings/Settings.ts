@@ -56,6 +56,8 @@ export interface BetterWordCountSettings {
   backupDone: boolean;
   /** Modification time of the stats file after this plugin's last write: another writer changes it. */
   lastWriteMtime: number;
+  /** True after the first start put the "Word stats" tab in the right sidebar. */
+  sidebarPlaced: boolean;
 }
 
 export const DEFAULT_SETTINGS: BetterWordCountSettings = {
@@ -97,6 +99,7 @@ export const DEFAULT_SETTINGS: BetterWordCountSettings = {
   importedFromBwc: false,
   backupDone: false,
   lastWriteMtime: 0,
+  sidebarPlaced: false,
 };
 
 /** A fresh copy: Better Word Count changed DEFAULT_SETTINGS itself with Object.assign. */

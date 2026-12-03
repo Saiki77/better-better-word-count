@@ -16,6 +16,8 @@ export default class StatusBar {
   private statusBarEl: HTMLElement;
   private plugin: BetterWordCount;
   public debounceStatusBarUpdate;
+  /** The counts of the last note (or selection) shown, for the preview in the settings. */
+  public lastCounts: Counts | null = null;
 
   constructor(statusBarEl: HTMLElement, plugin: BetterWordCount) {
     this.statusBarEl = statusBarEl;
@@ -34,6 +36,7 @@ export default class StatusBar {
   /** Counts the note (or the selection) one time with the rules, then fills every item. */
   async updateStatusBar(text: string) {
     const counts = this.plugin.counter.counts(text, this.plugin.settings.pageWords);
+    this.lastCounts = counts;
     this.plugin.setNoteWords(counts.words);
     this.displayText(await this.render(this.plugin.settings.statusBar, counts));
   }
@@ -43,7 +46,8 @@ export default class StatusBar {
     this.displayText(await this.render(this.plugin.settings.altBar, null));
   }
 
-  private async render(items: StatusBarItem[], file: Counts | null): Promise<string> {
+  /** The text a bar shows for these items. */
+  async render(items: StatusBarItem[], file: Counts | null): Promise<string> {
     let display = "";
     for (const item of items) {
       display += item.prefix + (await this.value(item.metric, file)) + item.suffix;
