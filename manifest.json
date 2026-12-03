@@ -1,9 +1,9 @@
 {
-  "id": "better-word-count",
-  "name": "Better Word Count",
-  "version": "0.10.1",
-  "description": "Counts the words of selected text in the editor.",
-  "author": "Luke Leppan",
-  "authorUrl": "https://lukeleppan.com",
+  "id": "better-better-word-count",
+  "name": "Better Better Word Count",
+  "version": "1.0.0",
+  "minAppVersion": "1.4.0",
+  "description": "Count words with your own rules in plain words, keep Better Word Count's stats history, and draw writing charts in notes and the sidebar.",
+  "author": "Saiki77",
   "isDesktopOnly": false
 }

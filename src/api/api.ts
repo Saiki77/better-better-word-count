@@ -1,6 +1,5 @@
 import { TFile, normalizePath } from "obsidian";
 import type BetterWordCount from "src/main";
-import { getCharacterCount, getCitationCount, getFootnoteCount, getPageCount, getSentenceCount, getWordCount } from "src/utils/StatUtils";
 
 export default class BetterWordCountApi {
   private plugin: BetterWordCount;
@@ -9,25 +8,16 @@ export default class BetterWordCountApi {
     this.plugin = plugin;
   }
 
-  // plain utility functions
-  public getWordCount(text: string): number {
-    return getWordCount(text);
+  // Plain counting functions. They use your rules, like every other count.
+  private count(text: string, pageWords = this.plugin.settings.pageWords) {
+    return this.plugin.counter.counts(text, pageWords);
   }
-  public getCharacterCount(text: string): number {
-    return getCharacterCount(text);
-  }
-  public getFootnoteCount(text: string): number {
-    return getFootnoteCount(text);
-  }
-  public getCitationCount(text: string): number {
-    return getCitationCount(text);
-  }
-  public getSentenceCount(text: string): number {
-    return getSentenceCount(text);
-  }
-  public getPageCount(text: string, pageWords: number = this.plugin.settings.pageWords): number {
-    return getPageCount(text, pageWords);
-  }
+  public getWordCount = (text: string): number => this.count(text).words;
+  public getCharacterCount = (text: string): number => this.count(text).characters;
+  public getFootnoteCount = (text: string): number => this.count(text).footnotes;
+  public getCitationCount = (text: string): number => this.count(text).citations;
+  public getSentenceCount = (text: string): number => this.count(text).sentences;
+  public getPageCount = (text: string, pageWords: number = this.plugin.settings.pageWords): number => this.count(text, pageWords).pages;
 
   // Functions using page paths e.g. for use with dataviewjs
   private async countPagePath(path: string, countFunc: (text: string) => number): Promise<number | null> {
@@ -44,22 +34,22 @@ export default class BetterWordCountApi {
   }
 
   public async getWordCountPagePath(path: string): Promise<number | null> {
-    return this.countPagePath(path, getWordCount);
+    return this.countPagePath(path, this.getWordCount);
   }
   public getCharacterCountPagePath(path: string): Promise<number | null> {
-    return this.countPagePath(path, getCharacterCount);
+    return this.countPagePath(path, this.getCharacterCount);
   }
   public getFootnoteCountPagePath(path: string): Promise<number | null> {
-    return this.countPagePath(path, getFootnoteCount);
+    return this.countPagePath(path, this.getFootnoteCount);
   }
   public getCitationCountPagePath(path: string): Promise<number | null> {
-    return this.countPagePath(path, getCitationCount);
+    return this.countPagePath(path, this.getCitationCount);
   }
   public getSentenceCountPagePath(path: string): Promise<number | null> {
-    return this.countPagePath(path, getSentenceCount);
+    return this.countPagePath(path, this.getSentenceCount);
   }
   public getPageCountPagePath(path: string, pageWords: number = this.plugin.settings.pageWords): Promise<number | null> {
-    return this.countPagePath(path, (text: string) => getPageCount(text, pageWords));
+    return this.countPagePath(path, (text: string) => this.getPageCount(text, pageWords));
   }
 
   // Functions for accessing stats

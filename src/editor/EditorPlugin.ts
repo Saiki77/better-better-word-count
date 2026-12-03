@@ -10,8 +10,8 @@ import {
 } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import type BetterWordCount from "src/main";
-import { getWordCount } from "src/utils/StatUtils";
-import { MATCH_COMMENT, MATCH_HTML_COMMENT } from "src/constants";
+
+export const settingsChanged = StateEffect.define<void>();
 
 export const pluginField = StateField.define<BetterWordCount>({
   create() {
@@ -68,7 +68,7 @@ class StatusBarEditorPlugin implements PluginValue {
         text = text + textIter.next().value;
       }
       if (tr.docChanged && plugin.statsManager) {
-        plugin.statsManager.debounceChange(text);
+        plugin.statsManager.noteEdit(tr.startState.doc, text);
       }
       plugin.statusBar.debounceStatusBarUpdate(text);
     }
@@ -115,7 +115,7 @@ class SectionWidget extends WidgetType {
 
 class SectionWordCountEditorPlugin implements PluginValue {
   decorations: DecorationSet;
-  lineCounts: any[] = [];
+  lineCounts: number[] = [];
 
   constructor(view: EditorView) {
     const plugin = view.state.field(pluginField);
@@ -128,111 +128,31 @@ class SectionWordCountEditorPlugin implements PluginValue {
     this.decorations = this.mkDeco(view);
   }
 
+  /** Words per line, with the rules applied to the whole note (a block can span many lines). */
   calculateLineCounts(state: EditorState, plugin: BetterWordCount) {
-    const stripComments = plugin.settings.countComments;
-    let docStr = state.doc.toString();
-
-    if (stripComments) {
-      // Strip out comments, but preserve new lines for accurate positioning data
-      const preserveNl = (match: string, offset: number, str: string) => {
-        let output = '';
-        for (let i = offset, len = offset + match.length; i < len; i++) {
-          if (/[\r\n]/.test(str[i])) {
-            output += str[i];
-          }
-        }
-        return output;
-      }
-  
-      docStr = docStr.replace(MATCH_COMMENT, preserveNl).replace(MATCH_HTML_COMMENT, preserveNl);
-    }
-
-    const lines = docStr.split(state.facet(EditorState.lineSeparator) || /\r\n?|\n/)
-
-    for (let i = 0, len = lines.length; i < len; i++) {
-      let line = lines[i];
-      this.lineCounts.push(getWordCount(line));
-    }
+    this.lineCounts = plugin.counter.lineWords(state.doc.toString());
   }
 
   update(update: ViewUpdate) {
     const plugin = update.view.state.field(pluginField);
-    const { displaySectionCounts, countComments: stripComments } = plugin.settings;
-    let didSettingsChange = false;
+    const rulesChanged = update.transactions.some((tr) => tr.effects.some((e) => e.is(settingsChanged)));
 
-    if (this.lineCounts.length && !displaySectionCounts) {
-      this.lineCounts = [];
-      this.decorations = Decoration.none;
-      return;
-    } else if (!this.lineCounts.length && displaySectionCounts) {
-      didSettingsChange = true;
-      this.calculateLineCounts(update.startState, plugin);
-    }
-
-    if (update.docChanged) {
-      const startDoc = update.startState.doc;
-
-      let tempDoc = startDoc;
-      let editStartLine = Infinity;
-      let editEndLine = -Infinity;
-
-      update.changes.iterChanges((fromA, toA, fromB, toB, text) => {
-        const from = fromB;
-        const to = fromB + (toA - fromA);
-        const nextTo = from + text.length;
-        
-        const fromLine = tempDoc.lineAt(from);
-        const toLine = tempDoc.lineAt(to);
-
-        tempDoc = tempDoc.replace(fromB, fromB + (toA - fromA), text);
-
-        const nextFromLine = tempDoc.lineAt(from);
-        const nextToLine = tempDoc.lineAt(nextTo);
-        const lines: any[] = [];
-
-        for (let i = nextFromLine.number; i <= nextToLine.number; i++) {
-          lines.push(getWordCount(tempDoc.line(i).text));
-        }
-
-        const spliceStart = fromLine.number - 1;
-        const spliceLen = toLine.number - fromLine.number + 1;
-
-        editStartLine = Math.min(editStartLine, spliceStart);
-        editEndLine = Math.max(editEndLine, spliceStart + (nextToLine.number - nextFromLine.number + 1));
-
-        this.lineCounts.splice(spliceStart, spliceLen, ...lines);
-      });
-
-      // Filter out any counts associated with comments in the lines that were edited
-      if (stripComments) {
-        const tree = syntaxTree(update.state);
-        for (let i = editStartLine; i < editEndLine; i++) {
-          const line = update.state.doc.line(i + 1);
-          let newLine = '';
-          let pos = 0;
-          let foundComment = false;
-  
-          tree.iterate({
-            enter(node) { 
-              if (node.name && /comment/.test(node.name)) {
-                foundComment = true;
-                newLine += line.text.substring(pos, node.from - line.from);
-                pos = node.to - line.from;
-              }
-            },
-            from: line.from,
-            to: line.to,
-          });
-  
-          if (foundComment) {
-            newLine += line.text.substring(pos);
-            this.lineCounts[i] = getWordCount(newLine);
-          }
-        }
+    if (!plugin.settings.displaySectionCounts) {
+      if (this.lineCounts.length || rulesChanged) {
+        this.lineCounts = [];
+        this.decorations = Decoration.none;
       }
+      return;
     }
 
-    if (update.docChanged || update.viewportChanged || didSettingsChange) {
+    let recounted = false;
+    if (!this.lineCounts.length || update.docChanged || rulesChanged) {
+      // The counter keeps a cache of line counts, so a full pass stays fast (about 5 ms for 3,000 lines).
+      this.calculateLineCounts(update.state, plugin);
+      recounted = true;
+    }
+
+    if (recounted || update.viewportChanged) {
       this.decorations = this.mkDeco(update.view);
     }
   }
@@ -368,7 +288,6 @@ class SectionWordCountEditorPlugin implements PluginValue {
   }
 }
 
-export const settingsChanged = StateEffect.define<void>();
 export const sectionWordCountEditorPlugin = ViewPlugin.fromClass(SectionWordCountEditorPlugin, {
   decorations: (v) => v.decorations,
 });

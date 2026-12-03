@@ -7,7 +7,6 @@
 
 # npm
 node_modules
-package-lock.json
 
 # build
 main.js
@@ -16,3 +15,6 @@ test-vault/
 *.zip
 .DS_Store
 dist/
+
+# built copy of src/styles.css
+/styles.css

@@ -1,373 +1,412 @@
-import { debounce, Debouncer, TFile, Vault, Workspace } from "obsidian";
+import { debounce, normalizePath, Notice, TFile } from "obsidian";
 import type BetterWordCount from "../main";
-import type { Day, VaultStatistics } from "./Stats";
-import moment from "moment";
-import {
-  getCharacterCount,
-  getSentenceCount,
-  getPageCount,
-  getWordCount,
-  getCitationCount,
-  getFootnoteCount,
-  cleanComments,
-} from "../utils/StatUtils";
+import type { Day, FileStat, VaultStatistics } from "./Stats";
+import type { Counter } from "src/rules/Counter";
+import { COUNT_KEYS, type CountKey, type Counts } from "src/rules/types";
+import { bwcCounter, statsInPluginFolder } from "./bwc";
 
+/** Charts and the sidebar listen for this after every change of the stats. */
+export const STATS_EVENT = "better-better-word-count:stats";
+
+export function todayKey(d: Date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+const TOTAL_KEY: Record<CountKey, keyof Day> = {
+  words: "totalWords",
+  characters: "totalCharacters",
+  sentences: "totalSentences",
+  footnotes: "totalFootnotes",
+  citations: "totalCitations",
+  pages: "totalPages",
+};
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+function zero(): Counts {
+  return { words: 0, characters: 0, sentences: 0, footnotes: 0, citations: 0, pages: 0 };
+}
+
+/**
+ * Better Word Count's stats file, used in place with the same fields: every day stays,
+ * and Better Word Count can read the file again. Fields this plugin does not know stay too,
+ * because it changes the parsed object and writes it back whole.
+ */
 export default class StatsManager {
-  private vault: Vault;
-  private workspace: Workspace;
   private plugin: BetterWordCount;
-  private vaultStats: VaultStatistics;
-  private today: string;
+  public vaultStats: VaultStatistics | null = null;
+  public today = todayKey();
   public debounceChange;
+  private cache = new Map<string, { mtime: number; size: number; counts: Counts }>();
+  private cacheCounter: Counter | null = null;
+  /** True while Better Word Count owned the file: reread it before the first own write. */
+  private wasReadOnly = false;
+  private reloadSoon;
+  private saveMtimeSoon;
+  /** The note as it was before its first edit today (Better Word Count lost the words of that first edit). */
+  private startText = new Map<string, string>();
 
-  constructor(vault: Vault, workspace: Workspace, plugin: BetterWordCount) {
-    this.vault = vault;
-    this.workspace = workspace;
+  constructor(plugin: BetterWordCount) {
     this.plugin = plugin;
-    this.debounceChange = debounce(
-      (text: string) => this.change(text),
-      50,
-      false
-    );
-
-    this.vault.on("rename", (new_name, old_path) => {
-      if (this.vaultStats.modifiedFiles.hasOwnProperty(old_path)) {
-        const content = this.vaultStats.modifiedFiles[old_path];
-        delete this.vaultStats.modifiedFiles[old_path];
-        this.vaultStats.modifiedFiles[new_name.path] = content;
-      }
-    });
-
-    this.vault.on("delete", (deleted_file) => {
-      if (this.vaultStats.modifiedFiles.hasOwnProperty(deleted_file.path)) {
-        delete this.vaultStats.modifiedFiles[deleted_file.path];
-      }
-    });
-
-    this.vault.adapter.exists(this.plugin.settings.statsPath).then(async (exists) => {
-      if (!exists) {
-        const vaultSt: VaultStatistics = {
-          history: {},
-          modifiedFiles: {},
-        };
-        await this.vault.adapter.write(this.plugin.settings.statsPath, JSON.stringify(vaultSt));
-        this.vaultStats = JSON.parse(await this.vault.adapter.read(this.plugin.settings.statsPath));
-      } else {
-        this.vaultStats = JSON.parse(await this.vault.adapter.read(this.plugin.settings.statsPath));
-        if (!this.vaultStats.hasOwnProperty("history")) {
-          const vaultSt: VaultStatistics = {
-            history: {},
-            modifiedFiles: {},
-          };
-          await this.vault.adapter.write(this.plugin.settings.statsPath, JSON.stringify(vaultSt));
+    this.debounceChange = debounce((text: string) => this.change(text), 50, false);
+    this.reloadSoon = debounce(() => this.reload(), 1500, true);
+    this.saveMtimeSoon = debounce(() => this.plugin.saveSettings(), 5000, true);
+    const vault = plugin.app.vault;
+    plugin.registerEvent(
+      vault.on("rename", (file, oldPath) => {
+        const mod = this.vaultStats?.modifiedFiles;
+        if (mod && Object.prototype.hasOwnProperty.call(mod, oldPath)) {
+          mod[file.path] = mod[oldPath];
+          delete mod[oldPath];
         }
-        this.vaultStats = JSON.parse(await this.vault.adapter.read(this.plugin.settings.statsPath));
-      }
-
-      await this.updateToday();
-    });
+        this.cache.delete(oldPath);
+      })
+    );
+    plugin.registerEvent(
+      vault.on("delete", (file) => {
+        const mod = this.vaultStats?.modifiedFiles;
+        if (mod && Object.prototype.hasOwnProperty.call(mod, file.path)) delete mod[file.path];
+        this.cache.delete(file.path);
+      })
+    );
   }
 
-  async update(): Promise<void> {
-    this.vault.adapter.write(this.plugin.settings.statsPath, JSON.stringify(this.vaultStats));
+  private get path(): string {
+    return normalizePath(this.plugin.settings.statsPath);
+  }
+
+  private get adapter() {
+    return this.plugin.app.vault.adapter;
+  }
+
+  /** Only one plugin writes the file: while Better Word Count is on, this one only reads. */
+  canWrite(): boolean {
+    return !this.plugin.bwcIsOn();
+  }
+
+  get readOnly(): boolean {
+    return !this.canWrite();
+  }
+
+  async load(): Promise<void> {
+    if (await this.adapter.exists(this.path)) {
+      try {
+        this.vaultStats = JSON.parse(await this.adapter.read(this.path));
+      } catch (e) {
+        // Never write over a file that we cannot read: that would lose the history.
+        console.error("Better Better Word Count: cannot read the stats file", e);
+        new Notice(`Better Better Word Count cannot read ${this.path}. Your stats stay as they are; this plugin does not write them.`);
+        this.vaultStats = null;
+        return;
+      }
+    }
+    const vs = (this.vaultStats && typeof this.vaultStats === "object" ? this.vaultStats : {}) as VaultStatistics;
+    if (!vs.history || typeof vs.history !== "object") vs.history = {};
+    if (!vs.modifiedFiles || typeof vs.modifiedFiles !== "object") vs.modifiedFiles = {};
+    this.vaultStats = vs;
+    this.wasReadOnly = this.readOnly;
+    if (this.canWrite()) await this.takeOverIfNeeded();
+    await this.updateToday();
+    this.changed();
+  }
+
+  /** Reads the file again (Better Word Count may have written it). */
+  async reload(): Promise<void> {
+    try {
+      if (!(await this.adapter.exists(this.path))) return;
+      const vs = JSON.parse(await this.adapter.read(this.path)) as VaultStatistics;
+      if (vs && vs.history) {
+        if (!vs.modifiedFiles) vs.modifiedFiles = {};
+        this.vaultStats = vs;
+        this.today = todayKey();
+        this.changed();
+      }
+    } catch (e) {
+      console.error("Better Better Word Count: cannot reload the stats file", e);
+    }
+  }
+
+  /**
+   * Another writer (Better Word Count) wrote today's start values with its own counting.
+   * Recount them with this plugin's rules, so Daily does not jump.
+   */
+  private async takeOverIfNeeded(): Promise<void> {
+    const st = await this.adapter.stat(this.path);
+    if (!st || st.mtime === this.plugin.settings.lastWriteMtime) return;
+    if (!this.vaultStats?.history[todayKey()]) return;
+    const old = await bwcCounter(this.plugin.app);
+    await this.rebaseToday(old, this.plugin.counter);
+  }
+
+  private async backupOnce(): Promise<void> {
+    if (this.plugin.settings.backupDone) return;
+    try {
+      // Next to the stats file, or in the config folder when the stats file is in a plugin folder
+      // (an uninstall of that plugin would delete a backup there too).
+      const base = this.path.replace(/\.json$/i, "") + ".before-bbwc.json";
+      const backup = statsInPluginFolder(this.plugin.app, this.path)
+        ? normalizePath(`${this.plugin.app.vault.configDir}/${base.split("/").pop()}`)
+        : base;
+      if ((await this.adapter.exists(this.path)) && !(await this.adapter.exists(backup))) {
+        await this.adapter.write(backup, await this.adapter.read(this.path));
+      }
+      this.plugin.settings.backupDone = true;
+      await this.plugin.saveSettings();
+    } catch (e) {
+      console.error("Better Better Word Count: backup failed", e);
+    }
+  }
+
+  async save(): Promise<void> {
+    if (!this.vaultStats || !this.canWrite()) return;
+    await this.backupOnce();
+    await this.adapter.write(this.path, JSON.stringify(this.vaultStats));
+    const st = await this.adapter.stat(this.path);
+    if (st) {
+      this.plugin.settings.lastWriteMtime = st.mtime;
+      this.saveMtimeSoon();
+    }
+  }
+
+  private changed(): void {
+    this.plugin.app.workspace.trigger(STATS_EVENT);
+  }
+
+  private day(): Day | null {
+    return this.vaultStats?.history[this.today] ?? null;
+  }
+
+  private sumDaily(day: Day): void {
+    const mod = Object.values(this.vaultStats?.modifiedFiles ?? {});
+    for (const k of COUNT_KEYS) {
+      const sum = mod.reduce((s, f) => s + Math.max(0, (f[k]?.current ?? 0) - (f[k]?.initial ?? 0)), 0);
+      (day as unknown as Record<string, number>)[k] = k === "pages" ? round1(sum) : sum;
+    }
   }
 
   async updateToday(): Promise<void> {
-    if (this.vaultStats.history.hasOwnProperty(moment().format("YYYY-MM-DD"))) {
-      this.today = moment().format("YYYY-MM-DD");
-      return;
-    }
-
-    this.today = moment().format("YYYY-MM-DD");
-    const totalWords = await this.calcTotalWords();
-    const totalCharacters = await this.calcTotalCharacters();
-    const totalSentences = await this.calcTotalSentences();
-    const totalFootnotes = await this.calcTotalFootnotes();
-    const totalCitations = await this.calcTotalCitations();
-    const totalPages = await this.calcTotalPages();
-
-    const newDay: Day = {
+    if (!this.vaultStats) return;
+    this.today = todayKey();
+    if (this.vaultStats.history[this.today]) return;
+    const t = await this.calcTotals();
+    this.vaultStats.history[this.today] = {
       words: 0,
       characters: 0,
       sentences: 0,
       pages: 0,
-      files: 0,
+      files: this.getTotalFiles(),
       footnotes: 0,
       citations: 0,
-      totalWords: totalWords,
-      totalCharacters: totalCharacters,
-      totalSentences: totalSentences,
-      totalFootnotes: totalFootnotes,
-      totalCitations: totalCitations,
-      totalPages: totalPages,
+      totalWords: t.words,
+      totalCharacters: t.characters,
+      totalSentences: t.sentences,
+      totalFootnotes: t.footnotes,
+      totalCitations: t.citations,
+      totalPages: t.pages,
     };
-
     this.vaultStats.modifiedFiles = {};
-    this.vaultStats.history[this.today] = newDay;
-    await this.update();
+    this.startText.clear();
+    await this.save();
+    this.changed();
   }
 
-  public async change(text: string) {
-    if (this.plugin.settings.countComments) {
-      text = cleanComments(text);
-    }
-    const fileName = this.workspace.getActiveFile().path;
-    const currentWords = getWordCount(text);
-    const currentCharacters = getCharacterCount(text);
-    const currentSentences = getSentenceCount(text);
-    const currentCitations = getCitationCount(text);
-    const currentFootnotes = getFootnoteCount(text);
-    const currentPages = getPageCount(text, this.plugin.settings.pageWords);
-
-    if (
-      this.vaultStats.history.hasOwnProperty(this.today) &&
-      this.today === moment().format("YYYY-MM-DD")
-    ) {
-      let modFiles = this.vaultStats.modifiedFiles;
-
-      if (modFiles.hasOwnProperty(fileName)) {
-        this.vaultStats.history[this.today].totalWords +=
-          currentWords - modFiles[fileName].words.current;
-        this.vaultStats.history[this.today].totalCharacters +=
-          currentCharacters - modFiles[fileName].characters.current;
-        this.vaultStats.history[this.today].totalSentences +=
-          currentSentences - modFiles[fileName].sentences.current;
-        this.vaultStats.history[this.today].totalFootnotes +=
-          currentSentences - modFiles[fileName].footnotes.current;
-        this.vaultStats.history[this.today].totalCitations +=
-          currentSentences - modFiles[fileName].citations.current;
-        this.vaultStats.history[this.today].totalPages +=
-          currentPages - modFiles[fileName].pages.current;
-
-        modFiles[fileName].words.current = currentWords;
-        modFiles[fileName].characters.current = currentCharacters;
-        modFiles[fileName].sentences.current = currentSentences;
-        modFiles[fileName].footnotes.current = currentFootnotes;
-        modFiles[fileName].citations.current = currentCitations;
-        modFiles[fileName].pages.current = currentPages;
-      } else {
-        modFiles[fileName] = {
-          words: {
-            initial: currentWords,
-            current: currentWords,
-          },
-          characters: {
-            initial: currentCharacters,
-            current: currentCharacters,
-          },
-          sentences: {
-            initial: currentSentences,
-            current: currentSentences,
-          },
-          footnotes: {
-            initial: currentFootnotes,
-            current: currentFootnotes,
-          },
-          citations: {
-            initial: currentCitations,
-            current: currentCitations,
-          },
-          pages: {
-            initial: currentPages,
-            current: currentPages,
-          },
-        };
-      }
-
-      const words = Object.values(modFiles)
-        .map((counts) =>
-          Math.max(0, counts.words.current - counts.words.initial)
-        )
-        .reduce((a, b) => a + b, 0);
-      const characters = Object.values(modFiles)
-        .map((counts) =>
-          Math.max(0, counts.characters.current - counts.characters.initial)
-        )
-        .reduce((a, b) => a + b, 0);
-      const sentences = Object.values(modFiles)
-        .map((counts) =>
-          Math.max(0, counts.sentences.current - counts.sentences.initial)
-        )
-        .reduce((a, b) => a + b, 0);
-
-      const footnotes = Object.values(modFiles)
-        .map((counts) =>
-          Math.max(0, counts.footnotes.current - counts.footnotes.initial)
-        )
-        .reduce((a, b) => a + b, 0);
-      const citations = Object.values(modFiles)
-        .map((counts) =>
-          Math.max(0, counts.citations.current - counts.citations.initial)
-        ).reduce((a, b) => a + b, 0);
-      const pages = Object.values(modFiles)
-        .map((counts) =>
-          Math.max(0, counts.pages.current - counts.pages.initial)
-        )
-        .reduce((a, b) => a + b, 0);
-
-      this.vaultStats.history[this.today].words = words;
-      this.vaultStats.history[this.today].characters = characters;
-      this.vaultStats.history[this.today].sentences = sentences;
-      this.vaultStats.history[this.today].footnotes = footnotes;
-      this.vaultStats.history[this.today].citations = citations;
-      this.vaultStats.history[this.today].pages = pages;
-      this.vaultStats.history[this.today].files = this.getTotalFiles();
-
-      await this.update();
-    } else {
-      this.updateToday();
-    }
+  /** Called on every edit: keeps the note's text from before its first edit today, then counts. */
+  public noteEdit(before: { toString(): string }, text: string): void {
+    const path = this.plugin.app.workspace.getActiveFile()?.path;
+    const mod = this.vaultStats?.modifiedFiles;
+    if (path && mod && !mod[path] && !this.startText.has(path)) this.startText.set(path, before.toString());
+    this.debounceChange(text);
   }
 
-  public async recalcTotals() {
+  /** The note in the editor changed: update its counts and today's numbers. */
+  public async change(text: string): Promise<void> {
     if (!this.vaultStats) return;
-    if (
-      this.vaultStats.history.hasOwnProperty(this.today) &&
-      this.today === moment().format("YYYY-MM-DD")
-    ) {
-      const todayHist: Day = this.vaultStats.history[this.today];
-      todayHist.totalWords = await this.calcTotalWords();
-      todayHist.totalCharacters = await this.calcTotalCharacters();
-      todayHist.totalSentences = await this.calcTotalSentences();
-      todayHist.totalFootnotes = await this.calcTotalFootnotes();
-      todayHist.totalCitations = await this.calcTotalCitations();
-      todayHist.totalPages = await this.calcTotalPages();
-      this.update();
+    if (!this.canWrite()) {
+      this.wasReadOnly = true;
+      this.reloadSoon();
+      return;
+    }
+    if (this.wasReadOnly) {
+      // Better Word Count was just turned off: start from what it wrote last.
+      this.wasReadOnly = false;
+      await this.reload();
+      await this.takeOverIfNeeded();
+    }
+    const fileName = this.plugin.app.workspace.getActiveFile()?.path;
+    if (!fileName) return;
+    if (this.today !== todayKey() || !this.day()) await this.updateToday();
+    const day = this.day();
+    if (!day) return;
+
+    const c = this.plugin.counter.counts(text, this.plugin.settings.pageWords);
+    const mod = this.vaultStats.modifiedFiles;
+    const fs = mod[fileName];
+    if (fs) {
+      for (const k of COUNT_KEYS) {
+        const before = fs[k]?.current ?? c[k];
+        const tk = TOTAL_KEY[k];
+        (day as unknown as Record<string, number>)[tk] = ((day[tk] as number) ?? 0) + c[k] - before;
+        fs[k] = { initial: fs[k]?.initial ?? c[k], current: c[k] };
+      }
+      day.totalPages = round1(day.totalPages);
     } else {
-      this.updateToday();
+      const start = this.startText.get(fileName);
+      this.startText.delete(fileName);
+      const s = start !== undefined ? this.plugin.counter.counts(start, this.plugin.settings.pageWords) : c;
+      const entry = {} as FileStat;
+      for (const k of COUNT_KEYS) {
+        entry[k] = { initial: s[k], current: c[k] };
+        const tk = TOTAL_KEY[k];
+        (day as unknown as Record<string, number>)[tk] = ((day[tk] as number) ?? 0) + c[k] - s[k];
+      }
+      day.totalPages = round1(day.totalPages);
+      mod[fileName] = entry;
     }
+    this.sumDaily(day);
+    day.files = this.getTotalFiles();
+    await this.save();
+    this.changed();
   }
 
-  private async calcTotalWords(): Promise<number> {
-    let words = 0;
+  /** Counts every note again (only the changed ones are read again) and stores today's totals. */
+  public async recalcTotals(): Promise<void> {
+    if (!this.vaultStats) return;
+    if (this.today !== todayKey() || !this.day()) {
+      await this.updateToday();
+      return;
+    }
+    if (!this.canWrite()) {
+      this.reloadSoon();
+      return;
+    }
+    const day = this.day();
+    if (!day) return;
+    const t = await this.calcTotals();
+    for (const k of COUNT_KEYS) (day as unknown as Record<string, number>)[TOTAL_KEY[k]] = t[k];
+    day.files = this.getTotalFiles();
+    await this.save();
+    this.changed();
+  }
 
-    const files = this.vault.getFiles();
-    for (const i in files) {
-      const file = files[i];
-      if (file.extension === "md") {
-        words += getWordCount(await this.vault.cachedRead(file));
+  /** One pass over the notes, with a cache by modification time. */
+  async calcTotals(): Promise<Counts> {
+    const counter = this.plugin.counter;
+    if (counter !== this.cacheCounter) {
+      this.cache.clear();
+      this.cacheCounter = counter;
+    }
+    const sum = zero();
+    const vault = this.plugin.app.vault;
+    for (const file of vault.getMarkdownFiles()) {
+      let entry = this.cache.get(file.path);
+      if (!entry || entry.mtime !== file.stat.mtime || entry.size !== file.stat.size) {
+        const text = await vault.cachedRead(file);
+        entry = { mtime: file.stat.mtime, size: file.stat.size, counts: counter.counts(text, this.plugin.settings.pageWords) };
+        this.cache.set(file.path, entry);
+      }
+      for (const k of COUNT_KEYS) sum[k] += entry.counts[k];
+    }
+    sum.pages = round1(sum.pages);
+    return sum;
+  }
+
+  /**
+   * The rules changed: recount today's start and current values of each note edited today.
+   * The start value loses what the new rules leave out from the note as it is now
+   * (the left-out parts are taken to be the same at the start of the day).
+   */
+  async rebaseToday(old: Counter, now: Counter): Promise<void> {
+    if (!this.vaultStats) return;
+    this.today = todayKey();
+    const day = this.day();
+    if (!day) return;
+    const vault = this.plugin.app.vault;
+    const pw = this.plugin.settings.pageWords;
+    for (const [path, fs] of Object.entries(this.vaultStats.modifiedFiles)) {
+      const file = vault.getAbstractFileByPath(path);
+      if (!(file instanceof TFile)) continue;
+      const text = await this.textOf(file);
+      const o = old.counts(text, pw);
+      const n = now.counts(text, pw);
+      for (const k of COUNT_KEYS) {
+        if (!fs[k]) continue;
+        const init = Math.max(0, fs[k].initial - (o[k] - n[k]));
+        fs[k] = { initial: k === "pages" ? round1(init) : init, current: n[k] };
       }
     }
-
-    return words;
-  }
-
-  private async calcTotalCharacters(): Promise<number> {
-    let characters = 0;
-    const files = this.vault.getFiles();
-    for (const i in files) {
-      const file = files[i];
-      if (file.extension === "md") {
-        characters += getCharacterCount(await this.vault.cachedRead(file));
-      }
+    this.sumDaily(day);
+    if (this.canWrite()) {
+      const t = await this.calcTotals();
+      for (const k of COUNT_KEYS) (day as unknown as Record<string, number>)[TOTAL_KEY[k]] = t[k];
+      await this.save();
     }
-    return characters;
+    this.changed();
   }
 
-  private async calcTotalSentences(): Promise<number> {
-    let sentence = 0;
-    const files = this.vault.getFiles();
-    for (const i in files) {
-      const file = files[i];
-      if (file.extension === "md") {
-        sentence += getSentenceCount(await this.vault.cachedRead(file));
-      }
+  /**
+   * Copies the stats file to a safe place and uses it from then on. The old file stays.
+   * Returns why it did not move, or null when it moved.
+   */
+  async moveTo(newPath: string): Promise<string | null> {
+    if (!this.canWrite()) return "Turn Better Word Count off first: it still writes the old file.";
+    const from = this.path;
+    const to = normalizePath(newPath);
+    if (from === to) return null;
+    if (statsInPluginFolder(this.plugin.app, to)) return `${to} is inside a plugin folder. Choose a place outside the plugins folder.`;
+    if (await this.adapter.exists(to)) return `${to} exists already. Nothing was moved.`;
+    if (!(await this.adapter.exists(from))) return `${from} is missing. Nothing was moved.`;
+    const text = await this.adapter.read(from);
+    await this.adapter.write(to, text);
+    if ((await this.adapter.read(to)) !== text) return "The copy is not the same as the original. Nothing was changed.";
+    this.plugin.settings.statsPath = to;
+    this.plugin.settings.lastWriteMtime = (await this.adapter.stat(to))?.mtime ?? 0;
+    await this.plugin.saveSettings();
+    this.changed();
+    return null;
+  }
+
+  /** The note's text: from an open editor when there is one (it can hold words not saved yet), else from the vault. */
+  private async textOf(file: TFile): Promise<string> {
+    for (const leaf of this.plugin.app.workspace.getLeavesOfType("markdown")) {
+      const view = leaf.view as unknown as { file?: TFile | null; editor?: { getValue(): string } };
+      if (view?.file?.path === file.path && view.editor) return view.editor.getValue();
     }
-    return sentence;
+    return this.plugin.app.vault.cachedRead(file);
   }
 
-  private async calcTotalPages(): Promise<number> {
-    let pages = 0;
-
-    const files = this.vault.getFiles();
-    for (const i in files) {
-      const file = files[i];
-      if (file.extension === "md") {
-        pages += getPageCount(await this.vault.cachedRead(file), this.plugin.settings.pageWords);
-      }
-    }
-
-    return pages;
+  /** Every day in the file, oldest first: [date, words written, words in the vault]. */
+  series(): [string, number, number][] {
+    const h = this.vaultStats?.history ?? {};
+    return Object.keys(h)
+      .filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k))
+      .sort()
+      .map((k) => [k, Number(h[k]?.words) || 0, Number(h[k]?.totalWords) || 0]);
   }
 
-  private async calcTotalFootnotes(): Promise<number> {
-    let footnotes = 0;
-    const files = this.vault.getFiles();
-    for (const i in files) {
-      const file = files[i];
-      if (file.extension === "md") {
-        footnotes += getFootnoteCount(await this.vault.cachedRead(file));
-      }
-    }
-    return footnotes;
+  getDaily(key: CountKey): number {
+    return Number(this.day()?.[key]) || 0;
   }
 
-  private async calcTotalCitations(): Promise<number> {
-    let citations = 0;
-    const files = this.vault.getFiles();
-    for (const i in files) {
-      const file = files[i];
-      if (file.extension === "md") {
-        citations += getCitationCount(await this.vault.cachedRead(file));
-      }
-    }
-    return citations;
-  }
-
-  public getDailyWords(): number {
-    return this.vaultStats.history[this.today].words;
-  }
-
-  public getDailyCharacters(): number {
-    return this.vaultStats.history[this.today].characters;
-  }
-
-  public getDailySentences(): number {
-    return this.vaultStats.history[this.today].sentences;
-  }
-
-  public getDailyFootnotes(): number {
-    return this.vaultStats.history[this.today].footnotes;
-  }
-
-  public getDailyCitations(): number {
-    return this.vaultStats.history[this.today].citations;
-  }
-  public getDailyPages(): number {
-    return this.vaultStats.history[this.today].pages;
+  getTotal(key: CountKey): number {
+    return Number(this.day()?.[TOTAL_KEY[key]]) || 0;
   }
 
   public getTotalFiles(): number {
-    return this.vault.getMarkdownFiles().length;
+    return this.plugin.app.vault.getMarkdownFiles().length;
   }
 
-  public async getTotalWords(): Promise<number> {
-    if (!this.vaultStats) return await this.calcTotalWords();
-    return this.vaultStats.history[this.today].totalWords;
-  }
-
-  public async getTotalCharacters(): Promise<number> {
-    if (!this.vaultStats) return await this.calcTotalCharacters();
-    return this.vaultStats.history[this.today].totalCharacters;
-  }
-
-  public async getTotalSentences(): Promise<number> {
-    if (!this.vaultStats) return await this.calcTotalSentences();
-    return this.vaultStats.history[this.today].totalSentences;
-  }
-
-  public async getTotalFootnotes(): Promise<number> {
-    if (!this.vaultStats) return await this.calcTotalFootnotes();
-    return this.vaultStats.history[this.today].totalFootnotes;
-  }
-
-  public async getTotalCitations(): Promise<number> {
-    if (!this.vaultStats) return await this.calcTotalCitations();
-    return this.vaultStats.history[this.today].totalCitations;
-  }
-
-  public async getTotalPages(): Promise<number> {
-    if (!this.vaultStats) return await this.calcTotalPages();
-    return this.vaultStats.history[this.today].totalPages;
-  }
+  // The API of Better Word Count, kept for scripts that use it.
+  public getDailyWords = () => this.getDaily("words");
+  public getDailyCharacters = () => this.getDaily("characters");
+  public getDailySentences = () => this.getDaily("sentences");
+  public getDailyFootnotes = () => this.getDaily("footnotes");
+  public getDailyCitations = () => this.getDaily("citations");
+  public getDailyPages = () => this.getDaily("pages");
+  public getTotalWords = async () => this.getTotal("words");
+  public getTotalCharacters = async () => this.getTotal("characters");
+  public getTotalSentences = async () => this.getTotal("sentences");
+  public getTotalFootnotes = async () => this.getTotal("footnotes");
+  public getTotalCitations = async () => this.getTotal("citations");
+  public getTotalPages = async () => this.getTotal("pages");
 }

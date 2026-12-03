@@ -1,51 +1,37 @@
 {
-  "name": "better-word-count",
-  "version": "0.10.1",
-  "description": "Counts the words of selected text in the editor.",
+  "name": "better-better-word-count",
+  "version": "1.0.0",
+  "description": "Count words with your own rules in plain words, keep Better Word Count's stats history, and draw writing charts in notes and the sidebar.",
   "main": "main.js",
-  "types": "src/api.d.ts",
-  "files": [
-    "src/api.d.ts"
-  ],
+  "types": "src/api/api.d.ts",
   "scripts": {
-    "lint": "svelte-check && eslint . --ext .ts",
-    "dev": "rollup --config rollup.config.js -w",
-    "build": "rollup --config rollup.config.js"
-  },
-  "repository": {
-    "url": "https://github.com/lukeleppan/better-word-count.git"
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc --noEmit --skipLibCheck && node esbuild.config.mjs production",
+    "test": "node scripts/test.mjs"
   },
   "keywords": [
     "obsidian",
     "obsidian-md",
     "obsidian-plugin"
   ],
-  "author": "Luke Leppan",
+  "author": "Saiki77, based on Better Word Count by Luke Leppan",
   "license": "MIT",
   "devDependencies": {
-    "@codemirror/commands": "^6.1.2",
-    "@codemirror/language": "https://github.com/lishid/cm-language",
-    "@codemirror/search": "^6.2.2",
-    "@codemirror/state": "^6.1.2",
-    "@codemirror/view": "^6.4.0",
-    "@rollup/plugin-commonjs": "^15.1.0",
-    "@rollup/plugin-node-resolve": "^9.0.0",
-    "@rollup/plugin-typescript": "^6.0.0",
-    "@tsconfig/svelte": "^1.0.13",
-    "@types/node": "^14.17.3",
-    "obsidian": "https://github.com/obsidianmd/obsidian-api/tarball/master",
-    "rollup": "^2.32.1",
-    "rollup-plugin-copy": "^3.3.0",
-    "rollup-plugin-svelte": "^7.1.0",
-    "svelte-check": "^2.2.0",
-    "svelte-preprocess": "^4.7.3",
-    "ts-node": "^9.1.1",
-    "tslib": "^2.0.3",
-    "typescript": "^4.0.3"
+    "@codemirror/language": "^6.10.1",
+    "@codemirror/state": "^6.4.1",
+    "@codemirror/view": "^6.26.3",
+    "@tsconfig/svelte": "^5.0.4",
+    "@types/node": "^20.11.0",
+    "esbuild": "^0.24.0",
+    "esbuild-svelte": "^0.8.2",
+    "obsidian": "^1.7.2",
+    "svelte-preprocess": "^5.1.4",
+    "tslib": "^2.6.2",
+    "typescript": "^5.6.3"
   },
   "dependencies": {
-    "chart.js": "^4.3.0",
-    "svelte": "^3.38.3",
+    "chart.js": "^4.4.0",
+    "svelte": "^3.59.2",
     "svelte-icons": "^2.1.0"
   }
 }

@@ -6,7 +6,6 @@
         getAllFilesInFolder,
     } from "src/utils/FileUtils";
     import { ArcElement, Chart, PieController, Tooltip } from "chart.js";
-    import { getWordCount } from "src/utils/StatUtils";
     // Enable minimal chart js
     Chart.register(ArcElement, PieController);
     Chart.register(Tooltip);
@@ -25,7 +24,7 @@
         const content = await getAllFileContentInFolder(allFiles);
 
         // Get the word count of all files in the folder
-        const wordCounts = content.map((c) => getWordCount(c));
+        const wordCounts = content.map((c) => plugin.counter.words(c));
 
         return {
             labels: allFiles.map((file) => file.name),

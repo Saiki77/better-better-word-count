@@ -6,7 +6,7 @@ declare module "obsidian" {
     plugins: {
       enabledPlugins: Set<string>;
       plugins: {
-        ["better-word-count"]?: {
+        ["better-better-word-count"]?: {
           api: BetterWordCountApi;
         };
       };

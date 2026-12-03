@@ -1,17 +1,16 @@
 {
-  "extends": "@tsconfig/svelte/tsconfig.json",
   "compilerOptions": {
     "baseUrl": ".",
-    "types": ["node", "svelte"],
-    "inlineSources": true,
-    // "module": "ESNext",
-    // "target": "es5",
-    "allowJs": true,
-    "noImplicitAny": true,
+    "target": "ES2018",
+    "module": "ESNext",
     "moduleResolution": "node",
-    "importHelpers": true
-    // "lib": ["dom", "es5", "scripthost", "es2015"]
+    "lib": ["DOM", "ES2020"],
+    "noImplicitAny": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "types": ["node"]
   },
-  "include": ["**/*.ts", "**/*.svelte"],
-  "exclude": ["node_modules/*"]
+  "include": ["src/**/*.ts"]
 }

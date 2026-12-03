@@ -1,3 +1,5 @@
+import type { Rule } from "src/rules/types";
+
 export enum MetricCounter {
   words,
   characters,
@@ -44,6 +46,16 @@ export interface BetterWordCountSettings {
   pageWords: number;
   displaySectionCounts: boolean;
   statsPath: string;
+  /** What does not count. Replaces Better Word Count's "countComments" switch. */
+  rules: Rule[];
+  /** Plain-word chart blocks shown in the sidebar panel. */
+  sidebarCharts: string[];
+  /** True when the settings came from Better Word Count at the first start. */
+  importedFromBwc: boolean;
+  /** True after the one backup of the stats file before this plugin's first write. */
+  backupDone: boolean;
+  /** Modification time of the stats file after this plugin's last write: another writer changes it. */
+  lastWriteMtime: number;
 }
 
 export const DEFAULT_SETTINGS: BetterWordCountSettings = {
@@ -76,8 +88,21 @@ export const DEFAULT_SETTINGS: BetterWordCountSettings = {
     },
   ],
   countComments: false,
-  collectStats: false,
+  collectStats: true,
   displaySectionCounts: false,
   pageWords: 300,
   statsPath: ".obsidian/vault-stats.json",
+  rules: [],
+  sidebarCharts: ["calendar of words written\nlast 4 months", "words in the vault\nthis year"],
+  importedFromBwc: false,
+  backupDone: false,
+  lastWriteMtime: 0,
 };
+
+/** A fresh copy: Better Word Count changed DEFAULT_SETTINGS itself with Object.assign. */
+export function cloneDefaults(): BetterWordCountSettings {
+  return JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+}
+
+/** Settings that come over from Better Word Count's data.json. */
+export const BWC_KEYS = ["statusBar", "altBar", "countComments", "collectStats", "pageWords", "displaySectionCounts", "statsPath"] as const;
