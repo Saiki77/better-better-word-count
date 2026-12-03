@@ -627,3 +627,49 @@
 .bbwc-plain {
   margin-bottom: var(--bbwc-gap);
 }
+
+/* custom blocks inside Obsidian's declarative setting rows */
+.setting-item.bbwc-raw {
+  display: block;
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+/* folder word counts */
+.bbwc-folder-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-2);
+  margin-top: var(--size-4-3);
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.bbwc-folder-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: var(--size-4-2);
+  align-items: center;
+  font-size: var(--font-ui-small);
+}
+.bbwc-folder-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bbwc-folder-track {
+  height: 8px;
+  border-radius: var(--radius-s);
+  background: var(--background-modifier-border);
+}
+.bbwc-folder-bar {
+  height: 100%;
+  width: var(--bbwc-share, 0%);
+  border-radius: var(--radius-s);
+  background: var(--interactive-accent);
+}
+.bbwc-folder-words {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  text-align: right;
+}

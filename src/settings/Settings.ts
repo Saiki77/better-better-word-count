@@ -93,7 +93,8 @@ export const DEFAULT_SETTINGS: BetterWordCountSettings = {
   collectStats: true,
   displaySectionCounts: false,
   pageWords: 300,
-  statsPath: ".obsidian/vault-stats.json",
+  // Set at load from Vault#configDir (the config folder is not always ".obsidian").
+  statsPath: "",
   rules: [],
   sidebarCharts: ["today's numbers", "calendar of words written\nlast 4 months", "words in the vault\nthis year"],
   importedFromBwc: false,
@@ -104,7 +105,7 @@ export const DEFAULT_SETTINGS: BetterWordCountSettings = {
 
 /** A fresh copy: Better Word Count changed DEFAULT_SETTINGS itself with Object.assign. */
 export function cloneDefaults(): BetterWordCountSettings {
-  return JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+  return JSON.parse(JSON.stringify(DEFAULT_SETTINGS)) as BetterWordCountSettings;
 }
 
 /** Settings that come over from Better Word Count's data.json. */

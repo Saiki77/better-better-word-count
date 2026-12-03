@@ -7,9 +7,11 @@ export function getAllFilesInFolder(
     path: string
 ): TFile[] {
     // get all files and filter them by the start of the path
+    // "Notes" must not also match "Notes old/...": compare with the folder path and a slash.
+    const prefix = !path || path === "/" ? "" : path + "/";
     return plugin.app.vault
         .getMarkdownFiles()
-        .filter((tFolder) => tFolder.path.startsWith(path));
+        .filter((file) => file.path.startsWith(prefix));
 }
 
 // Function to convert a list of Files to a list of file contents

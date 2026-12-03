@@ -14,7 +14,7 @@ export function handleFileMenu(menu: Menu, file: TAbstractFile, source: string, 
         return;
     }
     menu.addItem((item) => {
-        item.setTitle(`Count Words`)
+        item.setTitle("Count words")
             .setIcon("info")
             .setSection("action")
             .onClick(async (_) => {

@@ -130,12 +130,12 @@ export default class BetterWordCount extends Plugin {
   refreshStatusBar(leaf?: WorkspaceLeaf | null): void {
     const view = leaf ? (leaf.view instanceof MarkdownView ? leaf.view : null) : this.app.workspace.getActiveViewOfType(MarkdownView);
     if (!view) {
-      if (leaf) this.statusBar.updateAltBar();
+      if (leaf) void this.statusBar.updateAltBar();
       return;
     }
     const editor = view.editor;
     const selection = editor.getSelection();
-    this.statusBar.updateStatusBar(selection || editor.getValue());
+    void this.statusBar.updateStatusBar(selection || editor.getValue());
   }
 
   /** Called by the status bar after each count, for the sidebar's "This note". */
@@ -170,7 +170,7 @@ export default class BetterWordCount extends Plugin {
       leaf = right;
       await leaf.setViewState({ type: VIEW_TYPE_WORD_STATS, active: true });
     }
-    ws.revealLeaf(leaf);
+    await ws.revealLeaf(leaf);
   }
 
   redrawSidebar(): void {

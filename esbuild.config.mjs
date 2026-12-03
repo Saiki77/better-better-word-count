@@ -1,6 +1,4 @@
 import esbuild from "esbuild";
-import sveltePlugin from "esbuild-svelte";
-import sveltePreprocess from "svelte-preprocess";
 import process from "process";
 import { builtinModules as builtins } from "node:module";
 import fs from "node:fs";
@@ -49,10 +47,6 @@ const options = {
   treeShaking: true,
   plugins: [
     copyStyles,
-    sveltePlugin({
-      compilerOptions: { css: true },
-      preprocess: sveltePreprocess(),
-    }),
   ],
   outfile: "main.js",
 };

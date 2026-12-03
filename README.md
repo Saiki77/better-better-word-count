@@ -32,9 +32,9 @@ This plugin is made to replace Better Word Count without losing anything.
 | **When you uninstall Better Word Count** | Nothing happens to your stats. Obsidian deletes only the plugin's own folder, and the stats file is not in it. If you moved the stats file into a plugin folder, the plugin warns you and moves it to a safe place with one click. |
 | **If you want to go back** | Turn Better Word Count on again. It continues with the same file, including the days this plugin wrote. |
 
-![The "Your data" tab: what the plugin did with your history](docs/images/settings-your-data.png)
+![The "Your data" settings page: what the plugin did with your history](docs/images/settings-your-data.png)
 
-**How this is tested.** 33 unit tests cover the stats file: old days and unknown fields stay, nothing is written while Better Word Count is on, the takeover, rule changes, a broken file, and a stats file in a plugin folder. A second test starts a separate Obsidian with a throwaway vault and a real stats file, and checks the plugin in the real app. It covers the settings import, the read-only mode, the takeover (every old day unchanged, backup equal to the original), and an uninstall of Better Word Count (the stats file stays).
+**How this is tested.** 34 unit tests cover the stats file: old days and unknown fields stay, nothing is written while Better Word Count is on, the takeover, rule changes, a broken file, and a stats file in a plugin folder. A second test starts a separate Obsidian with a throwaway vault and a real stats file, and checks the plugin in the real app. It covers the settings import, the read-only mode, the takeover (every old day unchanged, backup equal to the original), and an uninstall of Better Word Count (the stats file stays).
 
 ### Switch from Better Word Count
 
@@ -42,6 +42,12 @@ This plugin is made to replace Better Word Count without losing anything.
 2. Check the status bar and the sidebar tab "Word stats". Your numbers are there.
 3. Turn off Better Word Count in Settings → Community plugins. Better Better Word Count now saves your stats.
 4. Optional: uninstall Better Word Count. Your stats file stays.
+
+## Settings
+
+The settings use Obsidian's own pages, and Obsidian's settings search finds them. The overview shows if your stats are saved, your days of history, and links to this page.
+
+![The settings: overview and four pages](docs/images/settings-overview.png)
 
 ## Choose what counts
 
@@ -87,7 +93,7 @@ goal 500
 
 Ranges: `last 30 days`, `last 3 months`, `last 2 years`, `this month`, `this year`, `since 2025-01-01`, `all`. A daily goal: `goal 500`. The charts use your theme's colors and show the days that Better Word Count recorded too.
 
-The **Word stats** tab in the right sidebar shows the items you choose, for example only your graphs. It has no buttons: you add, sort and remove the items in the settings (tab "Charts"). New vaults start with today's numbers, a calendar and the words in the vault. The first start adds the tab. The ribbon icon, the command "Open word stats in the sidebar" and a click on the status bar open it too. Each chart in a note has a button that adds it to the sidebar.
+The **Word stats** tab in the right sidebar shows the items you choose, for example only your graphs. It has no buttons: you add, sort and remove the items in the settings (page "Charts"). New vaults start with today's numbers, a calendar and the words in the vault. The first start adds the tab. The ribbon icon, the command "Open word stats in the sidebar" and a click on the status bar open it too. Each chart in a note has a button that adds it to the sidebar.
 
 ![The sidebar items in the settings, with a live preview](docs/images/sidebar-charts-settings.png)
 
@@ -111,6 +117,8 @@ Section counts next to the headings use the same rules: the easy-tikz block and 
 - The status bar updates when you open a note, not only after you type.
 
 ## Install
+
+Needs Obsidian 1.13.0 or newer.
 
 The plugin is not in Obsidian's community list yet.
 

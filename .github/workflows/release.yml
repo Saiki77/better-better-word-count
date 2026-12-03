@@ -1,12 +1,16 @@
 name: Release
 
-# Push a tag like 1.0.0 (no "v") to build, test and publish main.js, manifest.json and styles.css.
+# Push a tag like 1.0.4 (no "v") to test, build and publish main.js, manifest.json and styles.css.
+# The release notes come from the tag's section in CHANGELOG.md. The files get GitHub build
+# attestations, so anyone can check that they were built from this repository.
 on:
   push:
     tags: ["*"]
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -19,7 +23,20 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Check that the tag matches manifest.json
+        run: test "$(node -p "require('./manifest.json').version")" = "$GITHUB_REF_NAME"
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v v="## $GITHUB_REF_NAME" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          test -s notes.md
+          cat notes.md
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            main.js
+            manifest.json
+            styles.css
       - name: Publish the release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" main.js manifest.json styles.css
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md main.js manifest.json styles.css

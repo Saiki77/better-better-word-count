@@ -14,7 +14,7 @@ const COUNTERS: Record<string, string> = {
 };
 const TYPES: Record<string, string> = {
   [MetricType.file]: "in this note",
-  [MetricType.daily]: "written today",
+  [MetricType.daily]: "today",
   [MetricType.total]: "in the vault",
 };
 
@@ -61,7 +61,7 @@ export class StatusBarEditor {
       await this.save();
     });
     new ButtonComponent(actions).setButtonText("Reset").setTooltip("Better Word Count's first layout: words and characters of the note").onClick(async () => {
-      this.plugin.settings[key] = JSON.parse(JSON.stringify(DEFAULT_SETTINGS[key]));
+      this.plugin.settings[key] = JSON.parse(JSON.stringify(DEFAULT_SETTINGS[key])) as StatusBarItem[];
       await this.save();
     });
     void this.updatePreview(key);
@@ -75,12 +75,12 @@ export class StatusBarEditor {
     const files = () => item.metric.counter === MetricCounter.files;
     type.selectEl.toggleClass("is-hidden-soft", files());
     counter.onChange(async (v) => {
-      item.metric.counter = Number(v) as MetricCounter;
+      item.metric.counter = Number(v);
       type.selectEl.toggleClass("is-hidden-soft", files());
       await this.save(false);
     });
     type.onChange(async (v) => {
-      item.metric.type = Number(v) as MetricType;
+      item.metric.type = Number(v);
       await this.save(false);
     });
     const text = (value: string, label: string, set: (v: string) => void) => {
@@ -123,17 +123,14 @@ export class StatusBarEditor {
       if (!armed) {
         armed = true;
         button.setButtonText("Click again to replace both layouts");
-        button.setWarning();
+        button.setDestructive();
         window.setTimeout(() => {
-          if (!armed) return;
-          armed = false;
-          button.setButtonText("Copy from Better Word Count again");
-          button.buttonEl.removeClass("mod-warning");
+          if (armed) this.render();
         }, 4000);
         return;
       }
-      this.plugin.settings.statusBar = JSON.parse(JSON.stringify(data.statusBar));
-      if (Array.isArray(data.altBar)) this.plugin.settings.altBar = JSON.parse(JSON.stringify(data.altBar));
+      this.plugin.settings.statusBar = JSON.parse(JSON.stringify(data.statusBar)) as StatusBarItem[];
+      if (Array.isArray(data.altBar)) this.plugin.settings.altBar = JSON.parse(JSON.stringify(data.altBar)) as StatusBarItem[];
       await this.save();
       new Notice("The status bar layouts of Better Word Count are copied.");
     });

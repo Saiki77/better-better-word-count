@@ -92,7 +92,7 @@ export default class StatsManager {
   async load(): Promise<void> {
     if (await this.adapter.exists(this.path)) {
       try {
-        this.vaultStats = JSON.parse(await this.adapter.read(this.path));
+        this.vaultStats = JSON.parse(await this.adapter.read(this.path)) as VaultStatistics;
       } catch (e) {
         // Never write over a file that we cannot read: that would lose the history.
         console.error("Better Better Word Count: cannot read the stats file", e);
@@ -183,7 +183,7 @@ export default class StatsManager {
     if (!mod.length) return;
     for (const k of COUNT_KEYS) {
       const sum = mod.reduce((s, f) => s + Math.max(0, (f[k]?.current ?? 0) - (f[k]?.initial ?? 0)), 0);
-      (day as unknown as Record<string, number>)[k] = k === "pages" ? round1(sum) : sum;
+      day[k] = k === "pages" ? round1(sum) : sum;
     }
   }
 
@@ -248,7 +248,7 @@ export default class StatsManager {
       for (const k of COUNT_KEYS) {
         const before = fs[k]?.current ?? c[k];
         const tk = TOTAL_KEY[k];
-        (day as unknown as Record<string, number>)[tk] = ((day[tk] as number) ?? 0) + c[k] - before;
+        day[tk] = (day[tk] ?? 0) + c[k] - before;
         fs[k] = { initial: fs[k]?.initial ?? c[k], current: c[k] };
       }
       day.totalPages = round1(day.totalPages);
@@ -260,7 +260,7 @@ export default class StatsManager {
       for (const k of COUNT_KEYS) {
         entry[k] = { initial: s[k], current: c[k] };
         const tk = TOTAL_KEY[k];
-        (day as unknown as Record<string, number>)[tk] = ((day[tk] as number) ?? 0) + c[k] - s[k];
+        day[tk] = (day[tk] ?? 0) + c[k] - s[k];
       }
       day.totalPages = round1(day.totalPages);
       mod[fileName] = entry;
@@ -285,7 +285,7 @@ export default class StatsManager {
     const day = this.day();
     if (!day) return;
     const t = await this.calcTotals();
-    for (const k of COUNT_KEYS) (day as unknown as Record<string, number>)[TOTAL_KEY[k]] = t[k];
+    for (const k of COUNT_KEYS) day[TOTAL_KEY[k]] = t[k];
     day.files = this.getTotalFiles();
     await this.save();
     this.changed();
@@ -340,7 +340,7 @@ export default class StatsManager {
     this.sumDaily(day);
     if (this.canWrite()) {
       const t = await this.calcTotals();
-      for (const k of COUNT_KEYS) (day as unknown as Record<string, number>)[TOTAL_KEY[k]] = t[k];
+      for (const k of COUNT_KEYS) day[TOTAL_KEY[k]] = t[k];
       await this.save();
     }
     this.changed();

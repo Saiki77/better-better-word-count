@@ -32,8 +32,8 @@ export async function readBwcSettings(app: App): Promise<Record<string, unknown>
   const path = `${bwcDir(app)}/data.json`;
   try {
     if (!(await app.vault.adapter.exists(path))) return null;
-    const data = JSON.parse(await app.vault.adapter.read(path));
-    return data && typeof data === "object" ? data : null;
+    const data: unknown = JSON.parse(await app.vault.adapter.read(path));
+    return data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
   } catch {
     return null;
   }

@@ -53,6 +53,8 @@ export interface Engine {
   flags?: string;
   sameLine?: boolean;
   endExclusive?: boolean;
+  /** For text rules: leave out only this capture group, which ends where the match ends. */
+  group?: number;
 }
 
 /** [from, to, rule id]: characters from..to (to not included) do not count. */

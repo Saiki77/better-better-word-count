@@ -26,7 +26,9 @@ export default class StatusBar {
     this.statusBarEl.classList.add("mod-clickable");
     this.statusBarEl.setAttribute("aria-label", "Word count (Better Better Word Count)");
     this.statusBarEl.setAttribute("aria-label-position", "top");
-    this.statusBarEl.addEventListener("click", () => this.plugin.openSidebar());
+    this.statusBarEl.addEventListener("click", () => {
+      void this.plugin.openSidebar();
+    });
   }
 
   displayText(text: string) {

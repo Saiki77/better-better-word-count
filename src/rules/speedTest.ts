@@ -64,7 +64,10 @@ export function testEngineSpeed(engine: Engine, sample: string): Promise<SpeedRe
       resolve(r);
     };
     const timer = window.setTimeout(() => finish({ status: "slow" }), SPEED_LIMIT_MS);
-    w.onmessage = (e: MessageEvent) => finish(e.data && e.data.ok ? { status: "ok" } : { status: "error", error: String(e.data?.error ?? "error") });
+    w.onmessage = (e: MessageEvent<{ ok?: boolean; error?: string } | null>) => {
+      const data = e.data;
+      finish(data && data.ok ? { status: "ok" } : { status: "error", error: String(data?.error ?? "error") });
+    };
     w.onerror = (e: ErrorEvent) => finish({ status: "error", error: e.message || "error" });
     w.postMessage({ text: stressText(sample), engines: [engine] });
   });

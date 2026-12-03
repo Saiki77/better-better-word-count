@@ -1,9 +1,9 @@
 {
   "name": "better-better-word-count",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Count words with your own rules in plain words, keep Better Word Count's stats history, and draw writing charts in notes and the sidebar.",
   "main": "main.js",
-  "types": "src/api/api.d.ts",
+  "types": "src/api/plugin-api.d.ts",
   "homepage": "https://github.com/Saiki77/better-better-word-count#readme",
   "repository": {
     "type": "git",
@@ -28,18 +28,10 @@
     "@codemirror/language": "^6.10.1",
     "@codemirror/state": "^6.4.1",
     "@codemirror/view": "^6.26.3",
-    "@tsconfig/svelte": "^5.0.4",
     "@types/node": "^20.11.0",
     "esbuild": "^0.24.0",
-    "esbuild-svelte": "^0.8.2",
-    "obsidian": "^1.7.2",
-    "svelte-preprocess": "^5.1.4",
+    "obsidian": "^1.13.1",
     "tslib": "^2.6.2",
     "typescript": "^5.6.3"
-  },
-  "dependencies": {
-    "chart.js": "^4.4.0",
-    "svelte": "^3.59.2",
-    "svelte-icons": "^2.1.0"
   }
 }

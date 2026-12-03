@@ -13,7 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { connect, sleep, waitFor } from "./lib/cdp.mjs";
+import { connect, listTargets, sleep, waitFor } from "./lib/cdp.mjs";
 
 const { values: args } = parseArgs({
   options: {
@@ -30,6 +30,8 @@ const { values: args } = parseArgs({
     readme: { type: "string" },
     // Only Better Word Count's data.json (settings to take over), without turning that plugin on.
     "bwc-data": { type: "string" },
+    // Run one page script (an async function body in a file) after the start, print its result, and stop.
+    probe: { type: "string" },
   },
 });
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
@@ -129,22 +131,64 @@ const sha = (f) => (fs.existsSync(f) ? crypto.createHash("sha1").update(fs.readF
 
 
 // ------------------------------------------------------------ README pictures
-async function mountSettings(cdp, id) {
+// Obsidian 1.15 shows the settings in their own window: a separate debug target. Page scripts
+// still run in the main window (app.setting.modalEl lives in the settings window's document).
+const isSettings = (t) => t.type === "page" && /^Settings/.test(t.title);
+let settingsWin = null;
+
+async function toRoot(cdp) {
+  await cdp.call(async () => {
+    const m = app.setting.modalEl;
+    for (let i = 0; i < 6; i++) {
+      const b = Array.from(m.querySelectorAll(".setting-page-back-button")).find((x) => x.offsetParent !== null);
+      if (!b) break;
+      b.click();
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  });
+}
+
+async function openSettings(cdp, id) {
   await cdp.call((pid) => {
-    document.querySelectorAll(".bbwc-shot-frame").forEach((e) => e.remove());
-    const bg = document.body.createDiv({ cls: "modal-container mod-dim bbwc-shot-frame" });
-    bg.createDiv({ cls: "modal-bg" });
-    const modal = bg.createDiv({ cls: "modal mod-settings mod-sidebar-layout" });
-    const content = modal.createDiv({ cls: "modal-content vertical-tabs-container" });
-    const side = content.createDiv({ cls: "vertical-tab-header" });
-    side.createDiv({ cls: "vertical-tab-header-group-title", text: "Community plugins" });
-    side.createDiv({ cls: "vertical-tab-nav-item is-active", text: "Better Better Word Count" });
-    const holder = content.createDiv({ cls: "vertical-tab-content-container" });
-    const tab = app.setting.pluginTabs.find((t) => t.id === pid);
-    holder.appendChild(tab.containerEl);
-    tab.display();
+    app.setting.open();
+    app.setting.openTabById(pid);
   }, id);
-  await sleep(600);
+  await waitFor(async () => ((await listTargets(port)) || []).some(isSettings), { timeout: 10000, message: "the settings window" });
+  await sleep(700);
+  await toRoot(cdp);
+  if (!settingsWin || settingsWin.closed) {
+    settingsWin = await connect({ port, match: isSettings });
+    await settingsWin.send("Page.enable");
+  }
+}
+
+async function openPage(cdp, name) {
+  await toRoot(cdp);
+  await cdp.call(async (n) => {
+    const m = app.setting.modalEl;
+    const e = Array.from(m.querySelectorAll(".setting-item.mod-navigable")).find((i) => (i.querySelector(".setting-item-name") || {}).textContent === n);
+    if (!e) throw new Error("no settings page " + n);
+    e.click();
+    await new Promise((r) => setTimeout(r, 700));
+  }, name);
+}
+
+/** A picture of the settings window, or of one element in it. */
+async function settingsShot(cdp, file, selector) {
+  let params = {};
+  if (selector) {
+    const clip = await cdp.call((sel) => {
+      const el = app.setting.modalEl.ownerDocument.querySelector(sel);
+      if (!el) throw new Error("not in the settings window: " + sel);
+      el.scrollIntoView({ block: "nearest" });
+      const r = el.getBoundingClientRect();
+      const h = el.ownerDocument.defaultView.innerHeight;
+      return { x: Math.max(0, r.x), y: Math.max(0, r.y), width: r.width, height: Math.min(r.height, h - Math.max(0, r.y)), scale: 1 };
+    }, selector);
+    params = { clip };
+  }
+  await sleep(300);
+  await settingsWin.screenshot(file, params);
 }
 
 async function readmeShots(cdp, id) {
@@ -213,34 +257,27 @@ async function readmeShots(cdp, id) {
   await sleep(1000);
   await shot("editor.png");
 
-  // The settings, tab by tab.
-  await mountSettings(cdp, id);
-  const tabs = ["what-counts", "status-bar", "charts", "your-data"];
-  for (let i = 0; i < tabs.length; i++) {
-    await cdp.call((n) => document.querySelectorAll(".bbwc-shot-frame .bbwc-tab")[n].click(), i);
-    await sleep(500);
-    if (i === 0) {
-      await cdp.call(() => {
-        const row = Array.from(document.querySelectorAll(".bbwc-shot-frame .bbwc-rule")).find((r) => r.querySelector(".bbwc-rule-name").textContent === "Easy TikZ charts");
-        row.querySelector(".bbwc-rule-label").click();
-      });
-      await sleep(300);
-    }
-    await cdp.call(() => (document.querySelector(".bbwc-shot-frame .vertical-tab-content").scrollTop = 0));
-    await sleep(300);
-    await shot(`settings-${tabs[i]}.png`, ".bbwc-shot-frame .modal");
-    if (i === 0) {
-      await cdp.call(() => document.querySelectorAll(".bbwc-shot-frame .bbwc-rules-editor > .bbwc-card")[1].scrollIntoView({ block: "center" }));
-      await sleep(400);
-      await shot("try-your-rules.png", ".bbwc-shot-frame .bbwc-rules-editor > .bbwc-card:nth-child(2)");
-    }
-    if (i === 2) {
-      await cdp.call(() => document.querySelectorAll(".bbwc-shot-frame .bbwc-tab-body > .bbwc-card")[1].scrollIntoView({ block: "center" }));
-      await sleep(800);
-      await shot("sidebar-charts-settings.png", ".bbwc-shot-frame .bbwc-tab-body > .bbwc-card:nth-child(2)");
-    }
-  }
-  await cdp.call(() => document.querySelectorAll(".bbwc-shot-frame").forEach((e) => e.remove()));
+  // The settings, page by page, in Obsidian's own settings window.
+  await openSettings(cdp, id);
+  await cdp.call(() => document.querySelectorAll(".notice").forEach((n) => n.remove()));
+  await settingsShot(cdp, path.join(out, "settings-overview.png"));
+  console.log("picture: settings-overview.png");
+  await openPage(cdp, "What counts");
+  await cdp.call(() => {
+    const row = Array.from(app.setting.modalEl.querySelectorAll(".bbwc-rule")).find((r) => r.querySelector(".bbwc-rule-name").textContent === "Easy TikZ charts");
+    row.querySelector(".bbwc-rule-label").click();
+  });
+  await settingsShot(cdp, path.join(out, "settings-what-counts.png"));
+  await settingsShot(cdp, path.join(out, "try-your-rules.png"), ".bbwc-rules-editor > .bbwc-card:nth-child(2)");
+  await openPage(cdp, "Status bar");
+  await settingsShot(cdp, path.join(out, "settings-status-bar.png"));
+  await openPage(cdp, "Charts");
+  await sleep(500);
+  await settingsShot(cdp, path.join(out, "sidebar-charts-settings.png"), ".setting-item.bbwc-raw:nth-of-type(2) .bbwc-card");
+  await openPage(cdp, "Your data");
+  await settingsShot(cdp, path.join(out, "settings-your-data.png"));
+  console.log("pictures: the settings pages");
+  await cdp.call(() => app.setting.close());
   console.log("README pictures: " + out);
 }
 
@@ -302,7 +339,12 @@ try {
   const ev = (expr) => cdp.evaluate(expr);
   const statsBefore = sha(dirs.statsFile);
 
-  if (args.readme) {
+  if (args.probe) {
+    const body = fs.readFileSync(args.probe, "utf8");
+    const out = await cdp.evaluate(`(async () => { ${body} })()`);
+    console.log(JSON.stringify(out, null, 2));
+    console.log(JSON.stringify((await listTargets(port)).map((x) => ({ type: x.type, title: x.title, url: x.url })), null, 2));
+  } else if (args.readme) {
     await readmeShots(cdp, ID);
   } else {
   await check("settings come from Better Word Count", async () => {
@@ -436,24 +478,25 @@ try {
     return r.numbers + "; removable";
   });
 
-  await check("settings: rules editor and try box", async () => {
-    return cdp.call((id) => {
-      const tab = app.setting.pluginTabs.find((t) => t.id === id);
-      tab.display();
-      const rules = tab.containerEl.querySelectorAll(".bbwc-rule").length;
-      const result = tab.containerEl.querySelector(".bbwc-try-result").textContent;
-      const struck = tab.containerEl.querySelectorAll(".bbwc-try-preview .bbwc-cut").length;
+  await check("settings: the What counts page and the try box", async () => {
+    await openSettings(cdp, ID);
+    await openPage(cdp, "What counts");
+    return cdp.call(() => {
+      const m = app.setting.modalEl;
+      const rules = m.querySelectorAll(".bbwc-rule").length;
+      const result = m.querySelector(".bbwc-try-result").textContent;
+      const struck = m.querySelectorAll(".bbwc-try-preview .bbwc-cut").length;
       if (!struck) throw new Error("the try box strikes nothing through");
       if (rules < 8) throw new Error("rules shown: " + rules);
       return `${rules} rules; ${result}`;
-    }, ID);
+    });
   });
 
   await check("a slow regex is paused, Obsidian stays responsive", async () => {
+    await openPage(cdp, "What counts");
     const r = await cdp.call(async (id) => {
-      const tab = app.setting.pluginTabs.find((t) => t.id === id);
-      tab.display();
-      const find = () => Array.from(tab.containerEl.querySelectorAll(".bbwc-rule")).find((el) => el.querySelector(".bbwc-rule-name").textContent === "Tag lines");
+      const m = app.setting.modalEl;
+      const find = () => Array.from(m.querySelectorAll(".bbwc-rule")).find((el) => el.querySelector(".bbwc-rule-name").textContent === "Tag lines");
       find().querySelector(".bbwc-rule-label").click();
       const adv = find().querySelector(".bbwc-rule-adv input[type=checkbox]");
       adv.checked = true;
@@ -589,21 +632,48 @@ try {
     return `${r.n} tab in the right sidebar`;
   });
 
-  await check("settings: header, four tabs, links to the repo", async () => {
-    return cdp.call((id) => {
-      const tab = app.setting.pluginTabs.find((t) => t.id === id);
-      tab.display();
-      const tabs = Array.from(tab.containerEl.querySelectorAll(".bbwc-tab")).map((b) => b.textContent);
-      const links = Array.from(tab.containerEl.querySelectorAll(".bbwc-links a")).map((a) => a.getAttribute("href"));
-      if (tabs.length !== 4) throw new Error("tabs: " + tabs.join(", "));
-      if (!links.every((h) => h.startsWith("https://github.com/Saiki77/better-better-word-count"))) throw new Error("links: " + links.join(", "));
-      const out = [];
-      tab.containerEl.querySelectorAll(".bbwc-tab").forEach((b, i) => {
-        tab.containerEl.querySelectorAll(".bbwc-tab")[i].click();
-        out.push(tab.containerEl.querySelector(".bbwc-tab-body").children.length);
-      });
-      return `${tabs.join(" | ")}; ${links.length} links`;
+  await check("settings: overview, four pages, native controls, settings search", async () => {
+    await openSettings(cdp, ID);
+    const root = await cdp.call(() => {
+      const m = app.setting.modalEl;
+      return {
+        header: !!m.querySelector(".bbwc-header"),
+        pages: Array.from(m.querySelectorAll(".setting-item.mod-navigable .setting-item-name")).map((e) => e.textContent),
+        links: Array.from(m.querySelectorAll(".bbwc-links a")).map((a) => a.getAttribute("href")),
+      };
+    });
+    assert(root.header, "no overview header");
+    assert(JSON.stringify(root.pages) === JSON.stringify(["What counts", "Status bar", "Charts", "Your data"]), "pages: " + root.pages.join(", "));
+    assert(root.links.length === 3 && root.links.every((h) => h.startsWith("https://github.com/Saiki77/better-better-word-count")), "links: " + root.links.join(", "));
+    await openPage(cdp, "Status bar");
+    const toggled = await cdp.call(async (id) => {
+      const p = app.plugins.plugins[id];
+      const m = app.setting.modalEl;
+      const row = Array.from(m.querySelectorAll(".setting-item")).find((i) => (i.querySelector(".setting-item-name") || {}).textContent === "Section word counts");
+      const before = p.settings.displaySectionCounts;
+      row.querySelector(".checkbox-container").click();
+      await new Promise((r) => setTimeout(r, 300));
+      const after = p.settings.displaySectionCounts;
+      row.querySelector(".checkbox-container").click();
+      await new Promise((r) => setTimeout(r, 300));
+      return { before, after, restored: p.settings.displaySectionCounts };
     }, ID);
+    assert(toggled.after === !toggled.before && toggled.restored === toggled.before, "the toggle did not change the setting: " + JSON.stringify(toggled));
+    await toRoot(cdp);
+    const found = await cdp.call(async () => {
+      const m = app.setting.modalEl;
+      const input = m.querySelector('input[type="search"]');
+      input.value = "words per page";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 800));
+      const text = m.innerText;
+      input.value = "";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      return /Words per page/.test(text);
+    });
+    assert(found, "the settings search does not find \"Words per page\"");
+    await cdp.call(() => app.setting.close());
+    return `${root.pages.join(" | ")}; toggle works; search finds "Words per page"`;
   });
 
   await check("command: Insert word chart", async () => {
@@ -613,43 +683,23 @@ try {
 
   if (args.settings) {
     fs.mkdirSync(shots, { recursive: true });
-    // Obsidian's settings window does not open in a window driven over CDP, so the same frame
-    // (Obsidian's own classes) is built in the page and the plugin's tab is shown in it.
-    await cdp.call((id) => {
-      document.querySelectorAll(".bbwc-shot-frame").forEach((e) => e.remove());
-      const bg = document.body.createDiv({ cls: "modal-container mod-dim bbwc-shot-frame" });
-      bg.createDiv({ cls: "modal-bg" });
-      const modal = bg.createDiv({ cls: "modal mod-settings mod-sidebar-layout" });
-      const content = modal.createDiv({ cls: "modal-content vertical-tabs-container" });
-      const side = content.createDiv({ cls: "vertical-tab-header" });
-      side.createDiv({ cls: "vertical-tab-header-group-title", text: "Community plugins" });
-      side.createDiv({ cls: "vertical-tab-nav-item is-active", text: "Better Better Word Count" });
-      const holder = content.createDiv({ cls: "vertical-tab-content-container" });
-      const tab = app.setting.pluginTabs.find((t) => t.id === id);
-      holder.appendChild(tab.containerEl);
-      tab.display();
-    }, ID);
-    await sleep(900);
-    const tabs = await cdp.call(() => Array.from(document.querySelectorAll(".modal .bbwc-tab")).map((b) => b.textContent));
-    const pages = tabs.length ? tabs : ["page"];
+    await openSettings(cdp, ID);
+    await settingsShot(cdp, path.join(shots, "settings-0-overview.png"));
+    const pages = ["What counts", "Status bar", "Charts", "Your data"];
     for (let i = 0; i < pages.length; i++) {
-      if (tabs.length) {
-        await cdp.call((n) => document.querySelectorAll(".modal .bbwc-tab")[n].click(), i);
-        await sleep(500);
-      }
+      await openPage(cdp, pages[i]);
       const height = await cdp.call(() => {
-        const el = document.querySelector(".modal .vertical-tab-content");
+        const el = app.setting.modalEl.querySelector(".vertical-tab-content");
         el.scrollTop = 0;
         return [el.scrollHeight, el.clientHeight];
       });
       let part = 0;
       for (let y = 0; y < height[0] && part < 6; y += height[1] - 40, part++) {
-        await cdp.call((top) => (document.querySelector(".modal .vertical-tab-content").scrollTop = top), y);
-        await sleep(250);
-        await cdp.screenshot(path.join(shots, `settings-${i + 1}-${pages[i].replace(/\W+/g, "-").toLowerCase()}-${part + 1}.png`));
+        await cdp.call((top) => (app.setting.modalEl.querySelector(".vertical-tab-content").scrollTop = top), y);
+        await settingsShot(cdp, path.join(shots, `settings-${i + 1}-${pages[i].replace(/\W+/g, "-").toLowerCase()}-${part + 1}.png`));
       }
     }
-    await cdp.call(() => document.querySelectorAll(".bbwc-shot-frame").forEach((e) => e.remove()));
+    await cdp.call(() => app.setting.close());
     console.log(`Settings screenshots: ${shots}`);
   }
 

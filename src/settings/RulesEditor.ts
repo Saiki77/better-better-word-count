@@ -205,7 +205,8 @@ export class RulesEditor {
       s?.setText(summarize(rule));
     };
     const text = (parent: HTMLElement, key: keyof Rule, placeholder: string, short = false) => {
-      const t = new TextComponent(parent).setValue(String(rule[key] ?? "")).setPlaceholder(placeholder).onChange((v) => {
+      const value = rule[key];
+      const t = new TextComponent(parent).setValue(typeof value === "string" ? value : "").setPlaceholder(placeholder).onChange((v) => {
         (rule as unknown as Record<string, unknown>)[key] = v;
         summary();
         this.changed(rule);
@@ -215,12 +216,14 @@ export class RulesEditor {
       t.inputEl.setAttribute("aria-label", placeholder);
       return t;
     };
-    const select = (parent: HTMLElement, key: keyof Rule, options: Record<string, string>, fallback: string) =>
-      new DropdownComponent(parent).addOptions(options).setValue(String(rule[key] ?? fallback)).onChange((v) => {
+    const select = (parent: HTMLElement, key: keyof Rule, options: Record<string, string>, fallback: string) => {
+      const current = rule[key];
+      return new DropdownComponent(parent).addOptions(options).setValue(typeof current === "string" ? current : fallback).onChange((v) => {
         (rule as unknown as Record<string, unknown>)[key] = v;
         this.renderRule(rule, el);
         this.changed(rule);
       });
+    };
     const check = (parent: HTMLElement, key: keyof Rule, label: string) => {
       const lab = parent.createEl("label", { cls: "bbwc-rule-check" });
       const box = lab.createEl("input", { type: "checkbox" });
