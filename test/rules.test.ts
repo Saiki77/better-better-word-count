@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Counter } from "../src/rules/Counter";
 import { buildRanges, engineFor, plainEngine, rxEsc } from "../src/rules/engine";
 import { defaultRules, makeRule, type Rule } from "../src/rules/types";
-import { getWordCount } from "../src/utils/StatUtils";
+import { getSentenceCount, getWordCount } from "../src/utils/StatUtils";
 
 const TIKZ = "```easy-tikz\nshow x from -3 to 3 and y from -3 to 3\nplot $f(x) = x^2$ in blue, thick\n```";
 const words = (rules: Rule[], text: string) => new Counter(rules).words(text);
@@ -15,6 +15,21 @@ test("word count matches Better Word Count's rule", () => {
   assert.equal(getWordCount(""), 0);
   // The compiled pattern is shared: repeated calls must not depend on lastIndex.
   for (let i = 0; i < 3; i++) assert.equal(getWordCount("a b c"), 3);
+});
+
+test("Bengali word and sentence counts", () => {
+  assert.equal(getWordCount("বাংলা"), 1);
+  assert.equal(getWordCount("আমার সোনার বাংলা"), 3);
+  assert.equal(getWordCount("আমি বাংলায় গান গাই।"), 4);
+  assert.equal(getWordCount("আমি বাংলায় গান গাই।"), 4);
+  assert.equal(getWordCount("শিক্ষা স্বাধীনতা বাংলাদেশ"), 3);
+  assert.equal(getWordCount("র\u200d্যাব র্\u200dযাব উৎ\u200cস"), 3);
+  assert.equal(getWordCount("১২৩৪ এবং ১২,৩৪৫.৬৭ এবং ৳৫০০"), 5);
+  assert.equal(getWordCount("Hello বাংলা 2026!"), 3);
+  assert.equal(getSentenceCount("আমি ভাত খাই। তুমি কী খাও? হ্যাঁ!"), 3);
+  assert.equal(getSentenceCount("প্রথম বাক্য। দ্বিতীয় বাক্য॥"), 2);
+  const excludeWord = makeRule("words", { words: "কত" });
+  assert.equal(words(only(excludeWord), "কত কথা আর কতা"), 3);
 });
 
 test("code block rule: one language, fences, callouts, unclosed", () => {

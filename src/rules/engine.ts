@@ -90,7 +90,7 @@ export function plainEngine(rule: Rule): EngineResult {
       const list = String(rule.words ?? "").split(",").map((w) => w.trim()).filter(Boolean);
       if (!list.length) return { error: "Type one or more words, with commas between them." };
       // No lookbehind (iOS before 16.4 has none): the character before the word is matched, the word is group 1.
-      return { engine: { id, kind: "text", pattern: "(?:^|[^\\p{L}\\p{N}])(" + list.map(rxEsc).join("|") + ")(?![\\p{L}\\p{N}])", flags: "iu", group: 1 } };
+      return { engine: { id, kind: "text", pattern: "(?:^|[^\\p{L}\\p{M}\\p{N}])(" + list.map(rxEsc).join("|") + ")(?![\\p{L}\\p{M}\\p{N}])", flags: "iu", group: 1 } };
     }
     case "frontmatter":
       return { engine: { id, kind: "text", pattern: "^---\\r?\\n[\\s\\S]*?\\r?\\n---(?=\\r?\\n|$)", flags: "" } };
